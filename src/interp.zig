@@ -10,7 +10,7 @@
 //! const math = @import("lil_math");
 //!
 //! test "sample halfway through a transition" {
-//!     var pos = math.interp.Interp3.init(0, 0, 0);
+//!     var pos = math.interp.InterpVec3.init(0, 0, 0);
 //!     try pos.setDuration(0.5);
 //!     try pos.set(.{ 10, 0, 0 }, 2.0);
 //!     try std.testing.expectEqual(@as(f32, 5), pos.get(2.25)[0]);
@@ -22,7 +22,7 @@
 //! | Alias | Type | Blend |
 //! |---|---|---|
 //! | `Interp` / `Interpd` | f32 / f64 | linear scalar |
-//! | `Interp2..4` / `Interp2d..4d` | @Vector(n, f32/f64) | linear vector |
+//! | `InterpVec2..4` / `InterpVec2d..4d` | @Vector(n, f32/f64) | linear vector |
 //! | `InterpRot2/3` / `InterpRot2d/3d` | Rotor | slerp |
 //! | `InterpVersor2/3` / `InterpVersor2d/3d` | Versor | slerp, same parity |
 //!
@@ -207,19 +207,19 @@ pub const Blend = struct {
 pub const Interp = InterpType(f32, f32, Blend.scalar(f32));
 pub const Interpd = InterpType(f64, f64, Blend.scalar(f64));
 
-fn VectorInterpolator(comptime n: usize, comptime Scalar: type) type {
+fn VecInterpolator(comptime n: usize, comptime Scalar: type) type {
     return Interpolator(@Vector(n, Scalar), Scalar, Blend.vector(n, Scalar), null, true);
 }
 
 // Vector (f32)
-pub const Interp2 = VectorInterpolator(2, f32);
-pub const Interp3 = VectorInterpolator(3, f32);
-pub const Interp4 = VectorInterpolator(4, f32);
+pub const InterpVec2 = VecInterpolator(2, f32);
+pub const InterpVec3 = VecInterpolator(3, f32);
+pub const InterpVec4 = VecInterpolator(4, f32);
 
 // Vector (f64)
-pub const Interp2d = VectorInterpolator(2, f64);
-pub const Interp3d = VectorInterpolator(3, f64);
-pub const Interp4d = VectorInterpolator(4, f64);
+pub const InterpVec2d = VecInterpolator(2, f64);
+pub const InterpVec3d = VecInterpolator(3, f64);
+pub const InterpVec4d = VecInterpolator(4, f64);
 
 // Rotation (f32)
 pub const InterpRot2 = InterpType(linalg.Rotor2Type(f32), f32, Blend.rotation(linalg.Rotor2Type(f32)));
@@ -418,8 +418,8 @@ test "progress: scalar" {
 
 // -- Vector tests --
 
-test "Interp3: linear interpolation" {
-    var v = Interp3.init(0, 0, 0);
+test "InterpVec3: linear interpolation" {
+    var v = InterpVec3.init(0, 0, 0);
     try v.set(.{ 10, 20, 30 }, 0.0);
     try v.setDuration(1.0);
 
@@ -434,8 +434,8 @@ test "Interp3: linear interpolation" {
     try expectApproxEqAbs(@as(f32, 30.0), end[2], tolerance);
 }
 
-test "Interp3: isDone" {
-    var v = Interp3.init(0, 0, 0);
+test "InterpVec3: isDone" {
+    var v = InterpVec3.init(0, 0, 0);
     try v.set(.{ 1, 1, 1 }, 0.0);
     try v.setDuration(0.5);
 
@@ -443,8 +443,8 @@ test "Interp3: isDone" {
     try std.testing.expect(v.isDone(0.5));
 }
 
-test "Interp3: retarget preserves continuity" {
-    var v = Interp3.init(0, 0, 0);
+test "InterpVec3: retarget preserves continuity" {
+    var v = InterpVec3.init(0, 0, 0);
     try v.set(.{ 10, 10, 10 }, 0.0);
     try v.setDuration(1.0);
 
@@ -463,8 +463,8 @@ test "Interp3: retarget preserves continuity" {
     try expectApproxEqAbs(@as(f32, 20.0), done[1], tolerance);
 }
 
-test "Interp2: basic" {
-    var v = Interp2.init(0, 0);
+test "InterpVec2: basic" {
+    var v = InterpVec2.init(0, 0);
     try v.set(.{ 4, 8 }, 0.0);
     try v.setDuration(1.0);
 
@@ -473,8 +473,8 @@ test "Interp2: basic" {
     try expectApproxEqAbs(@as(f32, 4.0), mid[1], tolerance);
 }
 
-test "Interp4: basic" {
-    var v = Interp4.init(0, 0, 0, 0);
+test "InterpVec4: basic" {
+    var v = InterpVec4.init(0, 0, 0, 0);
     try v.set(.{ 1, 2, 3, 4 }, 0.0);
     try v.setDuration(1.0);
 
@@ -674,8 +674,8 @@ test "interpolation rejects mixed versor parity at retargeting" {
 
 test "built-in vector constructors preserve existing values" {
     const value: @Vector(3, f64) = .{ 1.25, -2, 3 };
-    const a = Interp3d.init(value[0], value[1], value[2]);
-    const b = Interp3d.fromValue(value);
+    const a = InterpVec3d.init(value[0], value[1], value[2]);
+    const b = InterpVec3d.fromValue(value);
     try std.testing.expectEqual(a.get(0), b.get(0));
     try std.testing.expectEqual(value, b.get(0));
 

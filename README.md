@@ -90,7 +90,7 @@ const t = sphere.intersectsRay(ray) orelse return error.Miss; // 0
 Interpolate a value over time:
 
 ```zig
-var pos = math.interp.Interp3.init(0, 0, 0);
+var pos = math.interp.InterpVec3.init(0, 0, 0);
 try pos.setDuration(0.5);
 try pos.set(.{ 10, 0, 0 }, 0.0); // target, start time
 const mid = pos.get(0.25);       // { 5, 0, 0 }
