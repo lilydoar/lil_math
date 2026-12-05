@@ -484,131 +484,6 @@ pub const Dir26 = enum(u5) {
 };
 
 // ---------------------------------------------------------------------------
-// DirSetType
-// ---------------------------------------------------------------------------
-
-/// A set of directions backed by a bitmask. Set operations return a new value.
-///
-/// Requires enum fields with consecutive backing values starting at 0, in
-/// declaration order.
-pub fn DirSetType(comptime Dir: type) type {
-    const info = @typeInfo(Dir).@"enum";
-    const n = info.field_names.len;
-    const Bits = @Int(.unsigned, n);
-    const ShiftAmt = std.math.Log2Int(Bits);
-
-    comptime {
-        for (info.field_values, 0..) |value, i| {
-            if (value != i)
-                @compileError("DirSetType requires contiguous enum values starting from 0");
-        }
-    }
-
-    return struct {
-        const Self = @This();
-
-        bits: Bits = 0,
-
-        /// The empty set.
-        pub const empty = Self{};
-
-        /// The complete set containing all directions.
-        pub const full = Self{ .bits = std.math.maxInt(Bits) };
-
-        /// A set containing a single direction.
-        pub fn of(dir: Dir) Self {
-            return .{ .bits = @as(Bits, 1) << @as(ShiftAmt, @intCast(@backingInt(dir))) };
-        }
-
-        /// True if the set contains `dir`.
-        pub fn contains(self: Self, dir: Dir) bool {
-            return self.bits & of(dir).bits != 0;
-        }
-
-        /// Returns a set that includes `dir`.
-        pub fn insert(self: Self, dir: Dir) Self {
-            return .{ .bits = self.bits | of(dir).bits };
-        }
-
-        /// Returns a set with `dir` removed.
-        pub fn remove(self: Self, dir: Dir) Self {
-            return .{ .bits = self.bits & ~of(dir).bits };
-        }
-
-        /// Returns a set with the membership of `dir` reversed.
-        pub fn toggle(self: Self, dir: Dir) Self {
-            return .{ .bits = self.bits ^ of(dir).bits };
-        }
-
-        /// Union of two sets (all elements in either set).
-        pub fn unionWith(self: Self, other: Self) Self {
-            return .{ .bits = self.bits | other.bits };
-        }
-
-        /// Intersection of two sets (only elements in both).
-        pub fn intersect(self: Self, other: Self) Self {
-            return .{ .bits = self.bits & other.bits };
-        }
-
-        /// Difference of two sets (elements in `self` but not in `other`).
-        pub fn diff(self: Self, other: Self) Self {
-            return .{ .bits = self.bits & ~other.bits };
-        }
-
-        /// Symmetric difference (elements in exactly one set).
-        pub fn symmetricDiff(self: Self, other: Self) Self {
-            return .{ .bits = self.bits ^ other.bits };
-        }
-
-        /// Complement (all directions not in this set).
-        pub fn complement(self: Self) Self {
-            return .{ .bits = ~self.bits };
-        }
-
-        /// True if `self` is a subset of `other`.
-        pub fn subsetOf(self: Self, other: Self) bool {
-            return self.bits & ~other.bits == 0;
-        }
-
-        /// True if `self` is a superset of `other`.
-        pub fn supersetOf(self: Self, other: Self) bool {
-            return other.subsetOf(self);
-        }
-
-        /// Number of directions in the set.
-        pub fn count(self: Self) usize {
-            return @popCount(self.bits);
-        }
-
-        /// True if the set contains no directions.
-        pub fn isEmpty(self: Self) bool {
-            return self.bits == 0;
-        }
-
-        /// True if two sets contain the same directions.
-        pub fn eql(self: Self, other: Self) bool {
-            return self.bits == other.bits;
-        }
-
-        /// Returns an iterator over a copy of this set in enum order.
-        pub fn iterator(self: Self) Iterator {
-            return .{ .bits = self.bits };
-        }
-
-        pub const Iterator = struct {
-            bits: Bits,
-
-            pub fn next(it: *Iterator) ?Dir {
-                if (it.bits == 0) return null;
-                const idx: ShiftAmt = @intCast(@ctz(it.bits));
-                it.bits &= it.bits - 1;
-                return @fromBackingInt(@intCast(idx));
-            }
-        };
-    };
-}
-
-// ---------------------------------------------------------------------------
 // Ori24
 // ---------------------------------------------------------------------------
 
@@ -634,63 +509,86 @@ pub fn DirSetType(comptime Dir: type) type {
 ///   - Facing down (-Y): local +Y → world +Z (tilted forward from identity).
 ///
 /// All operations use comptime-generated lookup tables — every method is O(1).
-pub const Ori24 = struct {
-    _val: u5,
+pub const Ori24 = enum(u5) {
+    north_0 = 0,
+    north_1 = 1,
+    north_2 = 2,
+    north_3 = 3,
+    east_0 = 4,
+    east_1 = 5,
+    east_2 = 6,
+    east_3 = 7,
+    south_0 = 8,
+    south_1 = 9,
+    south_2 = 10,
+    south_3 = 11,
+    west_0 = 12,
+    west_1 = 13,
+    west_2 = 14,
+    west_3 = 15,
+    up_0 = 16,
+    up_1 = 17,
+    up_2 = 18,
+    up_3 = 19,
+    down_0 = 20,
+    down_1 = 21,
+    down_2 = 22,
+    down_3 = 23,
 
     /// The identity orientation (no rotation).
-    pub const identity: Ori24 = .{ ._val = 0 };
+    pub const identity: Ori24 = .north_0;
 
     /// All 24 orientations in ascending `rawVal` order.
     pub const all: [24]Ori24 = blk: {
         var a: [24]Ori24 = undefined;
-        for (0..24) |i| a[i] = .{ ._val = @intCast(i) };
+        for (0..24) |i| a[i] = @as(Ori24, @fromBackingInt(@intCast(i)));
         break :blk a;
     };
 
     /// Which direction the local forward axis (+Z) points in world space.
     pub fn facing(self: Ori24) Dir6 {
-        return @fromBackingInt(@intCast(facing_lut[self._val]));
+        return @fromBackingInt(@intCast(facing_lut[@backingInt(self)]));
     }
 
     /// Which direction the local up axis (+Y) points in world space.
     pub fn up(self: Ori24) Dir6 {
-        return @fromBackingInt(@intCast(up_lut[self._val]));
+        return @fromBackingInt(@intCast(up_lut[@backingInt(self)]));
     }
 
     /// Which direction the local right axis (+X) points in world space.
     pub fn right(self: Ori24) Dir6 {
-        return @fromBackingInt(@intCast(right_lut[self._val]));
+        return @fromBackingInt(@intCast(right_lut[@backingInt(self)]));
     }
 
     /// The spin component: CW rotation (0–3) around the facing axis.
     pub fn spin(self: Ori24) u2 {
-        return @intCast(self._val % 4);
+        return @intCast(@backingInt(self) % 4);
     }
 
     /// Compose two orientations (matrix multiplication order).
     ///
     /// `a.mul(b).apply(v) == a.apply(b.apply(v))`.
     pub fn mul(self: Ori24, other: Ori24) Ori24 {
-        return .{ ._val = mul_lut[self._val][other._val] };
+        return @as(Ori24, @fromBackingInt(mul_lut[@backingInt(self)][other.rawVal()]));
     }
 
     /// The inverse orientation.
     ///
     /// `self.mul(self.inverse()) == identity`.
     pub fn inverse(self: Ori24) Ori24 {
-        return .{ ._val = inv_lut[self._val] };
+        return @as(Ori24, @fromBackingInt(inv_lut[@backingInt(self)]));
     }
 
     /// Transform a direction by this orientation.
     ///
     /// Maps a local-frame direction to the corresponding world-frame direction.
     pub fn apply(self: Ori24, dir: Dir6) Dir6 {
-        return @fromBackingInt(@intCast(apply_lut[self._val][@backingInt(dir)]));
+        return @fromBackingInt(@intCast(apply_lut[@backingInt(self)][@backingInt(dir)]));
     }
 
     /// Construct from facing direction with canonical up (spin 0).
     pub fn fromFacing(forward: Dir6) Ori24 {
-        return .{ ._val = @as(u5, @backingInt(forward)) * 4 };
+        return @as(Ori24, @fromBackingInt(@as(u5, @backingInt(forward)) * 4));
     }
 
     /// Construct from facing and up directions.
@@ -699,7 +597,7 @@ pub const Ori24 = struct {
     pub fn fromAxes(forward: Dir6, up_dir: Dir6) ?Ori24 {
         const val = from_axes_lut[@backingInt(forward)][@backingInt(up_dir)];
         if (val == 0xFF) return null;
-        return .{ ._val = @intCast(val) };
+        return @as(Ori24, @fromBackingInt(@intCast(val)));
     }
 
     /// Construct from a raw backing integer.
@@ -708,12 +606,12 @@ pub const Ori24 = struct {
     /// Prefer the typed constructors (`fromFacing`, `fromAxes`) over this.
     pub fn fromRaw(v: u5) ?Ori24 {
         if (v >= 24) return null;
-        return .{ ._val = v };
+        return @as(Ori24, @fromBackingInt(v));
     }
 
     /// Returns the raw backing integer (0–23).
     pub fn rawVal(self: Ori24) u5 {
-        return self._val;
+        return @backingInt(self);
     }
 
     // -- Comptime internals --------------------------------------------------
@@ -1166,24 +1064,25 @@ test "Dir8 rel: a.rel(b).invert() == b.rel(a)" {
 // -- DirSet tests ------------------------------------------------------------
 
 test "DirSet6 insert/contains/remove" {
-    const DirSet6 = DirSetType(Dir6);
+    const DirSet6 = std.EnumSet(Dir6);
     var s = DirSet6.empty;
     try testing.expect(!s.contains(.north));
-    s = s.insert(.north).insert(.up);
+    s.insert(.north);
+    s.insert(.up);
     try testing.expect(s.contains(.north));
     try testing.expect(s.contains(.up));
     try testing.expect(!s.contains(.east));
     try testing.expectEqual(@as(usize, 2), s.count());
 
-    s = s.remove(.north);
+    s.remove(.north);
     try testing.expect(!s.contains(.north));
     try testing.expectEqual(@as(usize, 1), s.count());
 }
 
 test "DirSet6 set algebra" {
-    const DirSet6 = DirSetType(Dir6);
-    const a = DirSet6.of(.north).insert(.east);
-    const b = DirSet6.of(.east).insert(.south);
+    const DirSet6 = std.EnumSet(Dir6);
+    const a = DirSet6.initMany(&.{ .north, .east });
+    const b = DirSet6.initMany(&.{ .east, .south });
 
     // Union
     const u = a.unionWith(b);
@@ -1193,34 +1092,34 @@ test "DirSet6 set algebra" {
     try testing.expectEqual(@as(usize, 3), u.count());
 
     // Intersection
-    const i = a.intersect(b);
+    const i = a.intersectWith(b);
     try testing.expectEqual(@as(usize, 1), i.count());
     try testing.expect(i.contains(.east));
 
     // Difference
-    const d = a.diff(b);
+    const d = a.differenceWith(b);
     try testing.expectEqual(@as(usize, 1), d.count());
     try testing.expect(d.contains(.north));
 
     // Symmetric difference
-    const sd = a.symmetricDiff(b);
+    const sd = a.xorWith(b);
     try testing.expectEqual(@as(usize, 2), sd.count());
     try testing.expect(sd.contains(.north));
     try testing.expect(sd.contains(.south));
 }
 
 test "DirSet6 complement and full" {
-    const DirSet6 = DirSetType(Dir6);
+    const DirSet6 = std.EnumSet(Dir6);
     try testing.expectEqual(@as(usize, 6), DirSet6.full.count());
     try testing.expectEqual(@as(usize, 0), DirSet6.empty.count());
-    try testing.expect(DirSet6.full.complement().isEmpty());
+    try testing.expect(DirSet6.full.complement().eql(.empty));
     try testing.expect(DirSet6.empty.complement().eql(DirSet6.full));
 }
 
 test "DirSet6 subset/superset" {
-    const DirSet6 = DirSetType(Dir6);
-    const small = DirSet6.of(.north);
-    const big = DirSet6.of(.north).insert(.east);
+    const DirSet6 = std.EnumSet(Dir6);
+    const small = DirSet6.initOne(.north);
+    const big = DirSet6.initMany(&.{ .north, .east });
     try testing.expect(small.subsetOf(big));
     try testing.expect(!big.subsetOf(small));
     try testing.expect(big.supersetOf(small));
@@ -1228,8 +1127,8 @@ test "DirSet6 subset/superset" {
 }
 
 test "DirSet4 iterator" {
-    const DirSet4 = DirSetType(Dir4);
-    const s = DirSet4.of(.south).insert(.north).insert(.west);
+    const DirSet4 = std.EnumSet(Dir4);
+    const s = DirSet4.initMany(&.{ .south, .north, .west });
     var it = s.iterator();
 
     // Should yield in enum order (north=0, south=2, west=3).
@@ -1240,9 +1139,10 @@ test "DirSet4 iterator" {
 }
 
 test "DirSet toggle" {
-    const DirSet6 = DirSetType(Dir6);
-    var s = DirSet6.of(.north);
-    s = s.toggle(.north).toggle(.east);
+    const DirSet6 = std.EnumSet(Dir6);
+    var s = DirSet6.initOne(.north);
+    s.toggle(.north);
+    s.toggle(.east);
     try testing.expect(!s.contains(.north));
     try testing.expect(s.contains(.east));
 }
@@ -1260,24 +1160,24 @@ test "Ori24 identity" {
 test "Ori24 identity mul" {
     const id = Ori24.identity;
     for (Ori24.all) |o| {
-        try testing.expectEqual(o._val, id.mul(o)._val);
-        try testing.expectEqual(o._val, o.mul(id)._val);
+        try testing.expectEqual(o.rawVal(), id.mul(o).rawVal());
+        try testing.expectEqual(o.rawVal(), o.mul(id).rawVal());
     }
 }
 
 test "Ori24 inverse" {
     const id = Ori24.identity;
     for (Ori24.all) |o| {
-        try testing.expectEqual(id._val, o.mul(o.inverse())._val);
-        try testing.expectEqual(id._val, o.inverse().mul(o)._val);
+        try testing.expectEqual(id.rawVal(), o.mul(o.inverse()).rawVal());
+        try testing.expectEqual(id.rawVal(), o.inverse().mul(o).rawVal());
     }
 }
 
 test "Ori24 all 24 are distinct" {
     var seen: [24]bool = @splat(false);
     for (Ori24.all) |o| {
-        try testing.expect(!seen[o._val]);
-        seen[o._val] = true;
+        try testing.expect(!seen[o.rawVal()]);
+        seen[o.rawVal()] = true;
     }
 }
 
@@ -1312,12 +1212,12 @@ test "Ori24 mul associativity" {
     // Test a sampling of triples.
     const samples = [_]u5{ 0, 1, 5, 10, 15, 23 };
     for (samples) |ai| {
-        const a = Ori24{ ._val = ai };
+        const a = @as(Ori24, @fromBackingInt(ai));
         for (samples) |bi| {
-            const b = Ori24{ ._val = bi };
+            const b = @as(Ori24, @fromBackingInt(bi));
             for (samples) |ci| {
-                const c = Ori24{ ._val = ci };
-                try testing.expectEqual(a.mul(b).mul(c)._val, a.mul(b.mul(c))._val);
+                const c = @as(Ori24, @fromBackingInt(ci));
+                try testing.expectEqual(a.mul(b).mul(c).rawVal(), a.mul(b.mul(c)).rawVal());
             }
         }
     }
@@ -1334,7 +1234,7 @@ test "Ori24 fromFacing" {
 test "Ori24 fromAxes round-trip" {
     for (Ori24.all) |o| {
         const rebuilt = Ori24.fromAxes(o.facing(), o.up()).?;
-        try testing.expectEqual(o._val, rebuilt._val);
+        try testing.expectEqual(o.rawVal(), rebuilt.rawVal());
     }
 }
 
@@ -1348,9 +1248,9 @@ test "Ori24 mul-apply consistency" {
     // a.mul(b).apply(v) == a.apply(b.apply(v))
     const samples = [_]u5{ 0, 3, 7, 12, 19, 23 };
     for (samples) |ai| {
-        const a = Ori24{ ._val = ai };
+        const a = @as(Ori24, @fromBackingInt(ai));
         for (samples) |bi| {
-            const b = Ori24{ ._val = bi };
+            const b = @as(Ori24, @fromBackingInt(bi));
             for (Dir6.all) |d| {
                 try testing.expectEqual(a.apply(b.apply(d)), a.mul(b).apply(d));
             }

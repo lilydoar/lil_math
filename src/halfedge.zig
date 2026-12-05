@@ -50,6 +50,8 @@ pub const HalfEdgeMesh = struct {
     vertices: []const Vertex,
     faces: []const Face,
 
+    pub const empty: HalfEdgeMesh = .{ .half_edges = &.{}, .vertices = &.{}, .faces = &.{} };
+
     /// Frees the topology arrays and invalidates all iterators into the mesh.
     pub fn deinit(self: *HalfEdgeMesh, allocator: Allocator) void {
         allocator.free(self.half_edges);
@@ -163,15 +165,15 @@ pub const HalfEdgeMesh = struct {
     /// At a boundary vertex, starts with the outgoing boundary half-edge.
     pub const VertexEdgeIter = struct {
         mesh: *const HalfEdgeMesh,
-        start: HalfEdgeId,
-        current: HalfEdgeId,
+        start: ?HalfEdgeId,
+        current: ?HalfEdgeId,
         started: bool,
 
         /// Returns the next outgoing half-edge, or null when complete.
         pub fn next(self: *VertexEdgeIter) ?HalfEdgeId {
-            if (self.started and self.current.idx == self.start.idx) return null;
+            const result = self.current orelse return null;
+            if (self.started and result.idx == self.start.?.idx) return null;
             self.started = true;
-            const result = self.current;
             const t = twin(result);
             const n = self.mesh.half_edges[t.idx].next.?;
             self.current = n;
@@ -180,9 +182,9 @@ pub const HalfEdgeMesh = struct {
     };
 
     /// Returns an iterator over outgoing half-edges from `vert`.
-    /// Requires `vert` to have an incident edge.
+    /// The iterator is empty for an isolated vertex.
     pub fn vertexEdges(self: *const HalfEdgeMesh, vert: VertexId) VertexEdgeIter {
-        const start = self.vertices[vert.idx].edge.?;
+        const start = self.vertices[vert.idx].edge;
         return .{
             .mesh = self,
             .start = start,
@@ -192,7 +194,6 @@ pub const HalfEdgeMesh = struct {
     }
 
     /// Returns the number of edges incident to `vert` (vertex valence).
-    /// Requires `vert` to have an incident edge.
     pub fn vertexValence(self: *const HalfEdgeMesh, vert: VertexId) u32 {
         var iter = self.vertexEdges(vert);
         var count: u32 = 0;
@@ -201,9 +202,8 @@ pub const HalfEdgeMesh = struct {
     }
 
     /// Returns true if `vert` is on the mesh boundary.
-    /// Requires `vert` to have an incident edge.
     pub fn isVertexBoundary(self: *const HalfEdgeMesh, vert: VertexId) bool {
-        const edge = self.vertices[vert.idx].edge.?;
+        const edge = self.vertices[vert.idx].edge orelse return false;
         return self.half_edges[edge.idx].face == null;
     }
 
@@ -219,13 +219,18 @@ pub const HalfEdgeMesh = struct {
 
         const VertexPair = struct { from: VertexId, to: VertexId };
 
+        pub const empty: Builder = .{
+            .half_edges = .empty,
+            .vertices = .empty,
+            .faces = .empty,
+            .edge_lookup = .empty,
+        };
+
+        pub const AddFaceError = Allocator.Error || error{ InvalidFace, InvalidVertex, DuplicateDirectedEdge };
+        pub const FinalizeError = Allocator.Error || error{NonManifoldVertex};
+
         pub fn init() Builder {
-            return .{
-                .half_edges = .empty,
-                .vertices = .empty,
-                .faces = .empty,
-                .edge_lookup = .empty,
-            };
+            return .empty;
         }
 
         /// Discards the builder without producing a mesh.
@@ -246,21 +251,31 @@ pub const HalfEdgeMesh = struct {
             return id;
         }
 
-        /// Adds a face from vertices of this builder given in CCW winding order.
-        /// Requires a manifold result with consistent winding across shared edges.
-        /// Asserts that `verts` has at least 3 vertices.
-        /// On allocation failure, the builder may contain partially added
-        /// topology. Discard it with `deinit`.
-        pub fn addFace(self: *Builder, allocator: Allocator, verts: []const VertexId) Allocator.Error!FaceId {
-            std.debug.assert(verts.len >= 3);
+        /// Adds a face using distinct vertices from this builder in CCW order.
+        /// On error, preserves the existing topology.
+        pub fn addFace(self: *Builder, allocator: Allocator, verts: []const VertexId) AddFaceError!FaceId {
+            if (verts.len < 3) return error.InvalidFace;
+            var new_edges: usize = 0;
+            for (verts, 0..) |from, i| {
+                if (from.idx >= self.vertices.items.len) return error.InvalidVertex;
+                for (verts[0..i]) |previous| {
+                    if (previous.idx == from.idx) return error.InvalidFace;
+                }
+                const to = verts[(i + 1) % verts.len];
+                if (self.edge_lookup.get(.{ .from = from, .to = to })) |edge| {
+                    if (self.half_edges.items[edge.idx].face != null) return error.DuplicateDirectedEdge;
+                } else {
+                    new_edges += 1;
+                }
+            }
+
+            try self.faces.ensureUnusedCapacity(allocator, 1);
+            try self.half_edges.ensureUnusedCapacity(allocator, new_edges * 2);
+            try self.edge_lookup.ensureUnusedCapacity(allocator, @intCast(new_edges * 2));
 
             const face_id: FaceId = .{ .idx = @intCast(self.faces.items.len) };
-
-            // Allocate or find the half-edge for each edge of this face.
-            for (verts, 0..) |_, i| {
-                const v_from = verts[i];
-                const v_to = verts[(i + 1) % verts.len];
-                _ = try self.getOrCreateEdgePair(allocator, v_from, v_to);
+            for (verts, 0..) |from, i| {
+                self.ensureEdgePair(from, verts[(i + 1) % verts.len]);
             }
 
             // Wire up all the half-edges for this face.
@@ -282,91 +297,71 @@ pub const HalfEdgeMesh = struct {
             }
 
             const face_edge = self.edge_lookup.get(.{ .from = verts[0], .to = verts[1] }).?;
-            try self.faces.append(allocator, .{ .edge = face_edge });
+            self.faces.appendAssumeCapacity(.{ .edge = face_edge });
 
             return face_id;
         }
 
-        /// Closes the boundary loops and transfers the topology arrays to the returned mesh.
-        /// On allocation failure, the builder may have been partially consumed.
-        /// Call `deinit` to free its remaining storage. Arrays transferred before
-        /// the failure may leak.
-        pub fn finalize(self: *Builder, allocator: Allocator) Allocator.Error!HalfEdgeMesh {
-            // Link boundary half-edges into closed loops.
-            for (self.half_edges.items, 0..) |*he, i| {
+        /// Produces the finalized mesh and resets the builder to `.empty`.
+        /// On error, preserves the builder so it can be retried or deinitialized.
+        pub fn finalize(self: *Builder, allocator: Allocator) FinalizeError!HalfEdgeMesh {
+            const edges = try allocator.dupe(HalfEdge, self.half_edges.items);
+            errdefer allocator.free(edges);
+            const vertices = try allocator.dupe(Vertex, self.vertices.items);
+            errdefer allocator.free(vertices);
+            const faces = try allocator.dupe(Face, self.faces.items);
+            errdefer allocator.free(faces);
+
+            linkBoundaries(edges, vertices);
+            const mesh: HalfEdgeMesh = .{ .half_edges = edges, .vertices = vertices, .faces = faces };
+            try validateVertexFans(mesh, allocator);
+            self.deinit(allocator);
+            self.* = .empty;
+            return mesh;
+        }
+
+        fn linkBoundaries(edges: []HalfEdge, vertices: []Vertex) void {
+            for (edges, 0..) |*he, i| {
                 if (he.face != null) continue;
-                if (he.next != null) continue;
-
-                var cursor: HalfEdgeId = twin(.{ .idx = @intCast(i) });
-
+                const interior = twin(.{ .idx = @intCast(i) });
+                var cursor = interior;
                 while (true) {
-                    const prev_he = self.prevOnFace(cursor);
-                    const candidate = twin(prev_he);
-
-                    if (self.half_edges.items[candidate.idx].face == null) {
+                    const candidate = twin(prevOnFace(edges, cursor));
+                    if (edges[candidate.idx].face == null) {
                         he.next = candidate;
                         break;
                     }
                     cursor = candidate;
                 }
+                vertices[edges[interior.idx].vertex.?.idx].edge = .{ .idx = @intCast(i) };
             }
-
-            // Fix vertex edge pointers for boundary vertices.
-            for (self.half_edges.items, 0..) |he, i| {
-                if (he.face != null) continue;
-                const boundary_he: HalfEdgeId = .{ .idx = @intCast(i) };
-                const origin = self.half_edges.items[twin(boundary_he).idx].vertex.?;
-                self.vertices.items[origin.idx].edge = boundary_he;
-            }
-
-            self.edge_lookup.deinit(allocator);
-            self.edge_lookup = .empty;
-
-            // The mesh frees slices by length, so discard spare list capacity.
-            const mesh = HalfEdgeMesh{
-                .half_edges = try self.half_edges.toOwnedSlice(allocator),
-                .vertices = try self.vertices.toOwnedSlice(allocator),
-                .faces = try self.faces.toOwnedSlice(allocator),
-            };
-
-            return mesh;
         }
 
-        fn getOrCreateEdgePair(
-            self: *Builder,
-            allocator: Allocator,
-            from: VertexId,
-            to: VertexId,
-        ) Allocator.Error!HalfEdgeId {
-            const forward_key = VertexPair{ .from = from, .to = to };
-
-            if (self.edge_lookup.get(forward_key)) |existing| {
-                return existing;
+        fn validateVertexFans(mesh: HalfEdgeMesh, allocator: Allocator) FinalizeError!void {
+            if (mesh.half_edges.len == 0) return;
+            const valences = try allocator.alloc(u32, mesh.vertices.len);
+            defer allocator.free(valences);
+            @memset(valences, 0);
+            for (mesh.half_edges) |edge| valences[edge.vertex.?.idx] += 1;
+            for (valences, 0..) |valence, i| {
+                if (mesh.vertexValence(.{ .idx = @intCast(i) }) != valence) return error.NonManifoldVertex;
             }
-
-            const he: HalfEdgeId = .{ .idx = @intCast(self.half_edges.items.len) };
-            std.debug.assert(he.idx % 2 == 0);
-
-            const blank = HalfEdge{
-                .vertex = null,
-                .face = null,
-                .next = null,
-            };
-            try self.half_edges.append(allocator, blank);
-            try self.half_edges.append(allocator, blank);
-
-            self.half_edges.items[he.idx ^ 1].vertex = from;
-
-            try self.edge_lookup.put(allocator, forward_key, he);
-            try self.edge_lookup.put(allocator, .{ .from = to, .to = from }, .{ .idx = he.idx ^ 1 });
-
-            return he;
         }
 
-        fn prevOnFace(self: *const Builder, e: HalfEdgeId) HalfEdgeId {
+        fn ensureEdgePair(self: *Builder, from: VertexId, to: VertexId) void {
+            const key: VertexPair = .{ .from = from, .to = to };
+            if (self.edge_lookup.contains(key)) return;
+            const edge: HalfEdgeId = .{ .idx = @intCast(self.half_edges.items.len) };
+            self.half_edges.appendAssumeCapacity(.{ .vertex = to, .face = null, .next = null });
+            self.half_edges.appendAssumeCapacity(.{ .vertex = from, .face = null, .next = null });
+            self.edge_lookup.putAssumeCapacityNoClobber(key, edge);
+            self.edge_lookup.putAssumeCapacityNoClobber(.{ .from = to, .to = from }, twin(edge));
+        }
+
+        fn prevOnFace(edges: []const HalfEdge, e: HalfEdgeId) HalfEdgeId {
             var cursor = e;
             while (true) {
-                const n = self.half_edges.items[cursor.idx].next.?;
+                const n = edges[cursor.idx].next.?;
                 if (n.idx == e.idx) return cursor;
                 cursor = n;
             }
@@ -534,4 +529,63 @@ test "tetrahedron — closed mesh" {
     for (0..4) |i| {
         try testing.expectEqual(@as(u32, 3), mesh.vertexValence(.{ .idx = @intCast(i) }));
     }
+}
+
+test "rejecting a duplicate face preserves the existing face" {
+    const allocator = testing.allocator;
+    var builder: HalfEdgeMesh.Builder = .empty;
+    defer builder.deinit(allocator);
+    const a = try builder.addVertex(allocator);
+    const b = try builder.addVertex(allocator);
+    const c = try builder.addVertex(allocator);
+    const isolated = try builder.addVertex(allocator);
+    const face = try builder.addFace(allocator, &.{ a, b, c });
+    try testing.expectError(error.DuplicateDirectedEdge, builder.addFace(allocator, &.{ a, b, c }));
+
+    var mesh = try builder.finalize(allocator);
+    defer mesh.deinit(allocator);
+    try testing.expectEqual(1, mesh.faceCount());
+    try testing.expectEqual(face, mesh.half_edges[mesh.faces[face.idx].edge.idx].face.?);
+    try testing.expectEqual(0, mesh.vertexValence(isolated));
+    try testing.expect(!mesh.isVertexBoundary(isolated));
+}
+
+test "allocations are fallible before topology changes and finalize can retry" {
+    var failing = testing.FailingAllocator.init(testing.allocator, .{});
+    const allocator = failing.allocator();
+    var builder: HalfEdgeMesh.Builder = .empty;
+    defer builder.deinit(allocator);
+    const a = try builder.addVertex(allocator);
+    const b = try builder.addVertex(allocator);
+    const c = try builder.addVertex(allocator);
+
+    failing.fail_index = failing.alloc_index + 1;
+    try testing.expectError(error.OutOfMemory, builder.addFace(allocator, &.{ a, b, c }));
+    try testing.expectEqual(0, builder.half_edges.items.len);
+    try testing.expectEqual(0, builder.edge_lookup.count());
+    failing.fail_index = std.math.maxInt(usize);
+    _ = try builder.addFace(allocator, &.{ a, b, c });
+
+    failing.fail_index = failing.alloc_index + 1;
+    try testing.expectError(error.OutOfMemory, builder.finalize(allocator));
+    try testing.expectEqual(6, builder.half_edges.items.len);
+    try testing.expectEqual(1, builder.faces.items.len);
+    failing.fail_index = std.math.maxInt(usize);
+    var mesh = try builder.finalize(allocator);
+    defer mesh.deinit(allocator);
+    try testing.expectEqual(1, mesh.faceCount());
+}
+
+test "a vertex shared by disconnected fans is non-manifold" {
+    const allocator = testing.allocator;
+    var builder: HalfEdgeMesh.Builder = .empty;
+    defer builder.deinit(allocator);
+    const a = try builder.addVertex(allocator);
+    const b = try builder.addVertex(allocator);
+    const c = try builder.addVertex(allocator);
+    const d = try builder.addVertex(allocator);
+    const e = try builder.addVertex(allocator);
+    _ = try builder.addFace(allocator, &.{ a, b, c });
+    _ = try builder.addFace(allocator, &.{ a, d, e });
+    try testing.expectError(error.NonManifoldVertex, builder.finalize(allocator));
 }

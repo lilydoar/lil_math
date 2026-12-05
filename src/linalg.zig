@@ -10,9 +10,22 @@
 const std = @import("std");
 const math = std.math;
 
+fn requireNumeric(comptime Scalar: type) void {
+    switch (@typeInfo(Scalar)) {
+        .int, .float => {},
+        else => @compileError("vectors and matrices require an integer or float scalar"),
+    }
+}
+
+fn requireFloat(comptime Scalar: type) void {
+    if (@typeInfo(Scalar) != .float) @compileError("this type requires a float scalar");
+}
+
 /// Generic N-dimensional vector backed by `@Vector(n, Scalar)`.
 /// Float-only operations (normalize, lerp, etc.) are gated at comptime.
 pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
+    requireNumeric(Scalar);
+    if (n <= 0) @compileError("dimension must be positive");
     const is_float = @typeInfo(Scalar) == .float;
 
     return struct {
@@ -54,7 +67,7 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             return .{ .v = a.v * b.v };
         }
 
-        /// Component-wise division.
+        /// Component-wise division. Integer quotients truncate toward zero.
         pub inline fn div(a: Self, b: Self) Self {
             return .{ .v = a.v / b.v };
         }
@@ -66,33 +79,39 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Component-wise negation.
         pub inline fn neg(a: Self) Self {
+            if (@typeInfo(Scalar) == .int and @typeInfo(Scalar).int.signedness == .unsigned)
+                @compileError("neg requires a signed or float scalar");
             return .{ .v = -a.v };
         }
 
-        /// For float scalars, compares each absolute component difference to `e`.
-        /// NaN differences fail the comparison, including subtraction of equal infinities.
-        /// For integer scalars, takes two arguments and compares components exactly.
-        pub const eql = if (is_float) struct {
-            pub fn f(a: Self, b: Self, e: Scalar) bool {
-                const eps: @Vector(n, Scalar) = @splat(e);
-                return @reduce(.And, @abs(a.v - b.v) <= eps);
-            }
-        }.f else struct {
-            pub fn f(a: Self, b: Self) bool {
-                return @reduce(.And, a.v == b.v);
-            }
-        }.f;
+        /// Compares components for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return @reduce(.And, a.v == b.v);
+        }
 
-        /// Component-wise absolute value.
-        pub inline fn abs(a: Self) Self {
+        /// Compares each component using the absolute tolerance.
+        pub fn approxEqAbs(a: Self, b: Self, tolerance: Scalar) bool {
+            if (!is_float) @compileError("approxEqAbs requires a float scalar");
+            for (@as([n]Scalar, a.v), @as([n]Scalar, b.v)) |x, y| {
+                if (!math.approxEqAbs(Scalar, x, y, tolerance)) return false;
+            }
+            return true;
+        }
+
+        /// Component-wise magnitude. Signed integers produce unsigned lanes
+        /// so the magnitude of the minimum signed value is representable.
+        pub inline fn abs(a: Self) VecType(n, @TypeOf(@abs(@as(Scalar, 0)))) {
             return .{ .v = @abs(a.v) };
         }
 
         /// Returns the component-wise sign: `-1`, `0`, or `1` per element.
         pub inline fn sign(a: Self) Self {
             const pos: @Vector(n, Scalar) = @splat(1);
-            const neg_one: @Vector(n, Scalar) = @splat(-1);
             const zeros: @Vector(n, Scalar) = @splat(0);
+            if (@typeInfo(Scalar) == .int and @typeInfo(Scalar).int.signedness == .unsigned) {
+                return .{ .v = @select(Scalar, a.v > zeros, pos, zeros) };
+            }
+            const neg_one: @Vector(n, Scalar) = @splat(-1);
             return .{ .v = @select(Scalar, a.v > zeros, pos, @select(Scalar, a.v < zeros, neg_one, zeros)) };
         }
 
@@ -159,23 +178,30 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             }
         }.f else @compileError("len() requires a float scalar type");
 
-        /// Returns a unit vector in the same direction as `a`.
-        /// Returns the zero vector if `a` has zero length.
-        /// Only available for float scalar types.
-        pub const normalize = if (is_float) struct {
-            fn f(a: Self) Self {
-                const l = a.len();
-                if (l == 0) return .{ .v = @splat(0) };
-                return .{ .v = a.v / @as(@Vector(n, Scalar), @splat(l)) };
-            }
-        }.f else @compileError("normalize() requires a float scalar type");
+        /// Returns a unit vector, or zero when the input cannot be normalized.
+        pub fn normalize(a: Self) Self {
+            return a.normalizeChecked() orelse .zero;
+        }
+
+        /// Returns a unit vector, or null for zero or non-finite inputs.
+        pub fn normalizeChecked(a: Self) ?Self {
+            if (!is_float) @compileError("normalize requires a float scalar");
+            const magnitudes = @abs(a.v);
+            const largest = @reduce(.Max, magnitudes);
+            if (!(largest > 0) or !math.isFinite(largest)) return null;
+            const scaled: Self = .{ .v = a.v / @as(@Vector(n, Scalar), @splat(largest)) };
+            const length = scaled.len();
+            if (!math.isFinite(length)) return null;
+            return .{ .v = scaled.v / @as(@Vector(n, Scalar), @splat(length)) };
+        }
 
         /// Linearly interpolates from `a` to `b` as `t` goes from 0 to 1.
-        /// Values outside `[0, 1]` extrapolate. Floating-point rounding can
-        /// change the result at `t = 1`.
+        /// Values outside `[0, 1]` extrapolate. At 0 and 1 returns the corresponding endpoint.
         /// Only available for float scalar types.
         pub const lerp = if (is_float) struct {
             fn f(a: Self, b: Self, t: Scalar) Self {
+                if (t == 0) return a;
+                if (t == 1) return b;
                 const tv: @Vector(n, Scalar) = @splat(t);
                 return .{ .v = a.v + (b.v - a.v) * tv };
             }
@@ -196,6 +222,8 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
         /// Only available for 2D vectors.
         pub const perp = if (n == 2) struct {
             fn f(a: Self) Self {
+                if (@typeInfo(Scalar) == .int and @typeInfo(Scalar).int.signedness == .unsigned)
+                    @compileError("perp requires a signed or float scalar");
                 return .{ .v = .{ -a.v[1], a.v[0] } };
             }
         }.f else @compileError("perp() is only defined for 2D vectors");
@@ -203,12 +231,12 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
         /// Returns the angle from +X in radians using `atan2(y, x)`.
         /// The range is `[-π, π]`. On the negative X axis, signed zero in `y`
         /// selects `-π` or `π`.
-        /// Only available for 2D float vectors.
-        pub const angle = if (n == 2 and is_float) struct {
+        /// Only available for 2D vectors with f32 or f64 scalars.
+        pub const angle = if (n == 2 and (Scalar == f32 or Scalar == f64)) struct {
             fn f(a: Self) Scalar {
                 return math.atan2(a.v[1], a.v[0]);
             }
-        }.f else @compileError("angle() is only defined for 2D float vectors");
+        }.f else @compileError("angle() requires a 2D vector with f32 or f64 scalars");
 
         /// 2D: returns the scalar z-component of the 3D cross product (`a.x*b.y - a.y*b.x`).
         /// 3D: returns the cross product vector, perpendicular to both operands.
@@ -237,6 +265,8 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
 /// Transform constructors (translation, rotation, scaling, lookAt, perspective, ortho)
 /// are gated by dimension and scalar type at comptime.
 pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
+    requireNumeric(Scalar);
+    if (n <= 0) @compileError("dimension must be positive");
     const ColVec = @Vector(n, Scalar);
     const is_float = @typeInfo(Scalar) == .float;
 
@@ -316,6 +346,8 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Component-wise negation.
         pub inline fn neg(a: Self) Self {
+            if (@typeInfo(Scalar) == .int and @typeInfo(Scalar).int.signedness == .unsigned)
+                @compileError("neg requires a signed or float scalar");
             var result: [n]ColVec = undefined;
             inline for (0..n) |c| {
                 result[c] = -a.m[c];
@@ -357,24 +389,22 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
             return .{ .m = result };
         }
 
-        /// For float scalars: returns true if all elements differ by at most `e`.
-        /// For integer scalars: exact equality (no `e` parameter).
-        pub const eql = if (is_float) struct {
-            pub fn f(a: Self, b: Self, e: Scalar) bool {
-                const eps: ColVec = @splat(e);
-                inline for (0..n) |c| {
-                    if (!@reduce(.And, @abs(a.m[c] - b.m[c]) <= eps)) return false;
-                }
-                return true;
+        /// Compares elements for exact equality.
+        pub fn eql(a: Self, b: Self) bool {
+            for (a.m, b.m) |x, y| {
+                if (!@reduce(.And, x == y)) return false;
             }
-        }.f else struct {
-            pub fn f(a: Self, b: Self) bool {
-                inline for (0..n) |c| {
-                    if (!@reduce(.And, a.m[c] == b.m[c])) return false;
-                }
-                return true;
+            return true;
+        }
+
+        /// Compares each element using the absolute tolerance.
+        pub fn approxEqAbs(a: Self, b: Self, tolerance: Scalar) bool {
+            if (!is_float) @compileError("approxEqAbs requires a float scalar");
+            for (a.m, b.m) |a_col, b_col| {
+                if (!(Col{ .v = a_col }).approxEqAbs(.{ .v = b_col }, tolerance)) return false;
             }
-        }.f;
+            return true;
+        }
 
         /// Returns the sum of the diagonal elements.
         pub inline fn trace(self: Self) Scalar {
@@ -422,6 +452,21 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
             }.f,
             else => @compileError("det() is only defined for 2x2, 3x3, and 4x4 matrices"),
         };
+
+        /// Returns null if the computed determinant is zero or non-finite,
+        /// or if the inverse contains a non-finite element.
+        pub fn inverseChecked(self: Self) ?Self {
+            if (!is_float) @compileError("inverseChecked requires a float scalar");
+            const determinant = self.det();
+            if (determinant == 0 or !math.isFinite(determinant)) return null;
+            const result = self.inverse();
+            for (result.m) |column| {
+                for (@as([n]Scalar, column)) |value| {
+                    if (!math.isFinite(value)) return null;
+                }
+            }
+            return result;
+        }
 
         /// Returns the matrix inverse via the adjugate method.
         /// Assumes that the matrix is non-singular (`det ≠ 0`).
@@ -570,6 +615,12 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
             }.f,
             else => @compileError("rotation() is only defined for 2x2, 3x3, and 4x4 matrices"),
         };
+
+        /// Creates a homogeneous 3D rotation about a unit axis.
+        pub fn fromRotationAxisAngle(axis: VecType(3, Scalar), angle: Scalar) Self {
+            if (n != 4 or !is_float) @compileError("fromRotationAxisAngle requires a 4x4 float matrix");
+            return rotation(axis, angle);
+        }
 
         /// Translation matrix embedding a displacement vector.
         ///
@@ -743,6 +794,7 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
 /// Represents a rotation as `cos(angle/2) + sin(angle/2) * e12`.
 /// Positive angle = counter-clockwise.
 pub fn Rotor2Type(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
     const Mat2S = MatType(2, Scalar);
     const Mat3S = MatType(3, Scalar);
@@ -803,7 +855,13 @@ pub fn Rotor2Type(comptime Scalar: type) type {
             return .{ .a = self.a, .b = -self.b };
         }
 
-        /// Normalize to unit length.
+        /// Returns null for zero or non-finite coefficients.
+        pub fn normalizeChecked(self: Self) ?Self {
+            const unit = VecType(2, Scalar).init(.{ self.a, self.b }).normalizeChecked() orelse return null;
+            return .{ .a = unit.v[0], .b = unit.v[1] };
+        }
+
+        /// Normalize to unit length. Requires finite, nonzero coefficients.
         pub inline fn normalize(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.a * self.a + self.b * self.b);
             return .{ .a = self.a * inv_len, .b = self.b * inv_len };
@@ -832,6 +890,7 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 
         /// Extract the rotation angle in radians.
         pub inline fn angle(self: Self) Scalar {
+            if (Scalar != f32 and Scalar != f64) @compileError("rotor angle requires f32 or f64");
             return 2 * math.atan2(self.b, self.a);
         }
 
@@ -878,6 +937,7 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 /// Represents a rotation as `cos(angle/2) + sin(angle/2) * B` where B is a unit bivector.
 /// Components map to quaternion as: `w=a, i=b12, j=b02, k=b01`.
 pub fn Rotor3Type(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
     const Mat3S = MatType(3, Scalar);
     const Mat4S = MatType(4, Scalar);
@@ -901,6 +961,10 @@ pub fn Rotor3Type(comptime Scalar: type) type {
         /// The axis is the Hodge dual of the rotation plane:
         ///   x-axis → yz-plane, y-axis → xz-plane, z-axis → xy-plane.
         pub inline fn fromAxisAngle(angle: Scalar, axis: Vec3S) Self {
+            return fromRotationAxisAngle(axis, angle);
+        }
+
+        pub inline fn fromRotationAxisAngle(axis: Vec3S, angle: Scalar) Self {
             const half = angle * @as(Scalar, 0.5);
             const s = @sin(half);
             return .{
@@ -997,7 +1061,13 @@ pub fn Rotor3Type(comptime Scalar: type) type {
             return .{ .a = self.a, .b01 = -self.b01, .b02 = -self.b02, .b12 = -self.b12 };
         }
 
-        /// Normalize to unit length.
+        /// Returns null for zero or non-finite coefficients.
+        pub fn normalizeChecked(self: Self) ?Self {
+            const unit = VecType(4, Scalar).init(.{ self.a, self.b01, self.b02, self.b12 }).normalizeChecked() orelse return null;
+            return .{ .a = unit.v[0], .b01 = unit.v[1], .b02 = unit.v[2], .b12 = unit.v[3] };
+        }
+
+        /// Normalize to unit length. Requires finite, nonzero coefficients.
         pub inline fn normalize(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.a * self.a + self.b01 * self.b01 + self.b02 * self.b02 + self.b12 * self.b12);
             return .{
@@ -1122,6 +1192,7 @@ pub fn Rotor3Type(comptime Scalar: type) type {
 /// See `docs/versor-derivation.md` for the full derivation and computational
 /// verification of all formulas.
 pub fn Versor2Type(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
     const Mat2S = MatType(2, Scalar);
     const Mat3S = MatType(3, Scalar);
@@ -1265,7 +1336,13 @@ pub fn Versor2Type(comptime Scalar: type) type {
             return self.c[0] * self.c[0] + self.c[1] * self.c[1];
         }
 
-        /// Normalize to unit length.
+        /// Returns null for zero or non-finite coefficients.
+        pub fn normalizeChecked(self: Self) ?Self {
+            const unit = VecType(2, Scalar).init(self.c).normalizeChecked() orelse return null;
+            return .{ .c = unit.v, .parity = self.parity };
+        }
+
+        /// Normalize to unit length. Requires finite, nonzero coefficients.
         pub inline fn normalize(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.lenSqr());
             return .{ .c = .{ self.c[0] * inv_len, self.c[1] * inv_len }, .parity = self.parity };
@@ -1393,6 +1470,7 @@ pub fn Versor2Type(comptime Scalar: type) type {
 /// See `docs/versor-derivation.md` for the full derivation and computational
 /// verification of all formulas.
 pub fn Versor3Type(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
     const Mat3S = MatType(3, Scalar);
     const Mat4S = MatType(4, Scalar);
@@ -1427,6 +1505,10 @@ pub fn Versor3Type(comptime Scalar: type) type {
         /// The bivector is constructed via the Hodge dual of the axis:
         /// `B = az·e₁₂ − ay·e₁₃ + ax·e₂₃`
         pub inline fn fromAxisAngle(angle: Scalar, axis: Vec3S) Self {
+            return fromRotationAxisAngle(axis, angle);
+        }
+
+        pub inline fn fromRotationAxisAngle(axis: Vec3S, angle: Scalar) Self {
             const half = angle * @as(Scalar, 0.5);
             const s = @sin(half);
             return .{
@@ -1608,7 +1690,13 @@ pub fn Versor3Type(comptime Scalar: type) type {
             return self.c[0] * self.c[0] + self.c[1] * self.c[1] + self.c[2] * self.c[2] + self.c[3] * self.c[3];
         }
 
-        /// Normalize to unit length.
+        /// Returns null for zero or non-finite coefficients.
+        pub fn normalizeChecked(self: Self) ?Self {
+            const unit = VecType(4, Scalar).init(self.c).normalizeChecked() orelse return null;
+            return .{ .c = unit.v, .parity = self.parity };
+        }
+
+        /// Normalize to unit length. Requires finite, nonzero coefficients.
         pub inline fn normalize(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.lenSqr());
             return .{
@@ -1748,6 +1836,7 @@ pub fn Versor3Type(comptime Scalar: type) type {
 /// Affine reflection across a 2D line.
 /// `p' = p − 2·dot(p − origin, normal) · normal`
 pub fn Mirror2Type(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
     const Versor2S = Versor2Type(Scalar);
 
@@ -1795,6 +1884,7 @@ pub fn Mirror2Type(comptime Scalar: type) type {
 /// Affine reflection across a 3D plane.
 /// `p' = p − 2·dot(p − origin, normal) · normal`
 pub fn Mirror3Type(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
     const Versor3S = Versor3Type(Scalar);
 
@@ -1843,6 +1933,7 @@ pub fn Mirror3Type(comptime Scalar: type) type {
 /// Spatial transform combining translation, rotation, and non-uniform scale.
 /// Composes to Mat4 in TRS order: scale first, then rotation, then translation.
 pub fn TransformType(comptime Scalar: type) type {
+    requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
     const Mat4S = MatType(4, Scalar);
     const Rot3S = Rotor3Type(Scalar);
@@ -1926,20 +2017,20 @@ test "Vec2: arithmetic" {
     const a = Vec2.init(.{ 1, 2 });
     const b = Vec2.init(.{ 3, 4 });
 
-    try std.testing.expect(a.add(b).eql(Vec2.init(.{ 4, 6 }), 0));
-    try std.testing.expect(a.sub(b).eql(Vec2.init(.{ -2, -2 }), 0));
-    try std.testing.expect(a.mul(b).eql(Vec2.init(.{ 3, 8 }), 0));
-    try std.testing.expect(a.scale(2).eql(Vec2.init(.{ 2, 4 }), 0));
-    try std.testing.expect(a.neg().eql(Vec2.init(.{ -1, -2 }), 0));
+    try std.testing.expect(a.add(b).approxEqAbs(Vec2.init(.{ 4, 6 }), 0));
+    try std.testing.expect(a.sub(b).approxEqAbs(Vec2.init(.{ -2, -2 }), 0));
+    try std.testing.expect(a.mul(b).approxEqAbs(Vec2.init(.{ 3, 8 }), 0));
+    try std.testing.expect(a.scale(2).approxEqAbs(Vec2.init(.{ 2, 4 }), 0));
+    try std.testing.expect(a.neg().approxEqAbs(Vec2.init(.{ -1, -2 }), 0));
 }
 
 test "Vec3: arithmetic" {
     const a = Vec3.init(.{ 1, 2, 3 });
     const b = Vec3.init(.{ 4, 5, 6 });
 
-    try std.testing.expect(a.add(b).eql(Vec3.init(.{ 5, 7, 9 }), 0));
-    try std.testing.expect(a.sub(b).eql(Vec3.init(.{ -3, -3, -3 }), 0));
-    try std.testing.expect(a.scale(-1).eql(a.neg(), 0));
+    try std.testing.expect(a.add(b).approxEqAbs(Vec3.init(.{ 5, 7, 9 }), 0));
+    try std.testing.expect(a.sub(b).approxEqAbs(Vec3.init(.{ -3, -3, -3 }), 0));
+    try std.testing.expect(a.scale(-1).approxEqAbs(a.neg(), 0));
 }
 
 test "Vec: dot product" {
@@ -1970,27 +2061,27 @@ test "Vec: lerp" {
     const a = Vec3.init(.{ 0, 0, 0 });
     const b = Vec3.init(.{ 10, 20, 30 });
 
-    try std.testing.expect(a.lerp(b, 0).eql(a, 0));
-    try std.testing.expect(a.lerp(b, 1).eql(b, 0));
-    try std.testing.expect(a.lerp(b, 0.5).eql(Vec3.init(.{ 5, 10, 15 }), 0));
+    try std.testing.expect(a.lerp(b, 0).approxEqAbs(a, 0));
+    try std.testing.expect(a.lerp(b, 1).approxEqAbs(b, 0));
+    try std.testing.expect(a.lerp(b, 0.5).approxEqAbs(Vec3.init(.{ 5, 10, 15 }), 0));
 }
 
 test "Vec: project" {
     const v = Vec2.init(.{ 3, 4 });
     const onto = Vec2.init(.{ 1, 0 });
     const proj = v.project(onto);
-    try std.testing.expect(proj.eql(Vec2.init(.{ 3, 0 }), 0));
+    try std.testing.expect(proj.approxEqAbs(Vec2.init(.{ 3, 0 }), 0));
 }
 
 test "Vec: per-component operations" {
     const v = Vec3.init(.{ -3, 0, 5 });
-    try std.testing.expect(v.abs().eql(Vec3.init(.{ 3, 0, 5 }), 0));
-    try std.testing.expect(v.sign().eql(Vec3.init(.{ -1, 0, 1 }), 0));
+    try std.testing.expect(v.abs().approxEqAbs(Vec3.init(.{ 3, 0, 5 }), 0));
+    try std.testing.expect(v.sign().approxEqAbs(Vec3.init(.{ -1, 0, 1 }), 0));
 
     const a = Vec3.init(.{ 1, 5, 3 });
     const b = Vec3.init(.{ 4, 2, 6 });
-    try std.testing.expect(a.min(b).eql(Vec3.init(.{ 1, 2, 3 }), 0));
-    try std.testing.expect(a.max(b).eql(Vec3.init(.{ 4, 5, 6 }), 0));
+    try std.testing.expect(a.min(b).approxEqAbs(Vec3.init(.{ 1, 2, 3 }), 0));
+    try std.testing.expect(a.max(b).approxEqAbs(Vec3.init(.{ 4, 5, 6 }), 0));
 }
 
 test "Vec: reductions" {
@@ -2001,14 +2092,14 @@ test "Vec: reductions" {
 
 test "Vec: floor, ceil, round" {
     const v = Vec2.init(.{ 1.3, -2.7 });
-    try std.testing.expect(v.floor().eql(Vec2.init(.{ 1, -3 }), 0));
-    try std.testing.expect(v.ceil().eql(Vec2.init(.{ 2, -2 }), 0));
-    try std.testing.expect(v.round().eql(Vec2.init(.{ 1, -3 }), 0));
+    try std.testing.expect(v.floor().approxEqAbs(Vec2.init(.{ 1, -3 }), 0));
+    try std.testing.expect(v.ceil().approxEqAbs(Vec2.init(.{ 2, -2 }), 0));
+    try std.testing.expect(v.round().approxEqAbs(Vec2.init(.{ 1, -3 }), 0));
 }
 
 test "Vec2: perp and angle" {
     const v = Vec2.init(.{ 1, 0 });
-    try std.testing.expect(v.perp().eql(Vec2.init(.{ 0, 1 }), 0));
+    try std.testing.expect(v.perp().approxEqAbs(Vec2.init(.{ 0, 1 }), 0));
     try std.testing.expectEqual(@as(f32, 0), v.angle());
 
     const eps = @sqrt(math.floatEps(f32));
@@ -2028,12 +2119,12 @@ test "Vec3: 3D cross product" {
     const y = Vec3.init(.{ 0, 1, 0 });
     const z = Vec3.init(.{ 0, 0, 1 });
 
-    try std.testing.expect(x.cross(y).eql(z, 0));
-    try std.testing.expect(y.cross(z).eql(x, 0));
-    try std.testing.expect(z.cross(x).eql(y, 0));
+    try std.testing.expect(x.cross(y).approxEqAbs(z, 0));
+    try std.testing.expect(y.cross(z).approxEqAbs(x, 0));
+    try std.testing.expect(z.cross(x).approxEqAbs(y, 0));
 
     // Anti-commutativity
-    try std.testing.expect(y.cross(x).eql(z.neg(), 0));
+    try std.testing.expect(y.cross(x).approxEqAbs(z.neg(), 0));
 }
 
 test "Vec: integer operations" {
@@ -2046,16 +2137,16 @@ test "Vec: integer operations" {
 }
 
 test "Vec: constants" {
-    try std.testing.expect(Vec3.zero.eql(Vec3.init(.{ 0, 0, 0 }), 0));
-    try std.testing.expect(Vec3.one.eql(Vec3.init(.{ 1, 1, 1 }), 0));
-    try std.testing.expect(Vec3.splat(7).eql(Vec3.init(.{ 7, 7, 7 }), 0));
+    try std.testing.expect(Vec3.zero.approxEqAbs(Vec3.init(.{ 0, 0, 0 }), 0));
+    try std.testing.expect(Vec3.one.approxEqAbs(Vec3.init(.{ 1, 1, 1 }), 0));
+    try std.testing.expect(Vec3.splat(7).approxEqAbs(Vec3.init(.{ 7, 7, 7 }), 0));
 }
 
 test "Mat: identity" {
     const I = Mat3.identity;
     const v = Vec3.init(.{ 2, 3, 4 });
-    try std.testing.expect(I.mulVec(v).eql(v, 0));
-    try std.testing.expect(I.mul(I).eql(I, 0));
+    try std.testing.expect(I.mulVec(v).approxEqAbs(v, 0));
+    try std.testing.expect(I.mul(I).approxEqAbs(I, 0));
 }
 
 test "Mat: fromCols, col, row" {
@@ -2063,10 +2154,10 @@ test "Mat: fromCols, col, row" {
     const c1 = Vec2.init(.{ 3, 4 });
     const m = Mat2.fromCols(.{ c0, c1 });
 
-    try std.testing.expect(m.col(0).eql(c0, 0));
-    try std.testing.expect(m.col(1).eql(c1, 0));
-    try std.testing.expect(m.row(0).eql(Vec2.init(.{ 1, 3 }), 0));
-    try std.testing.expect(m.row(1).eql(Vec2.init(.{ 2, 4 }), 0));
+    try std.testing.expect(m.col(0).approxEqAbs(c0, 0));
+    try std.testing.expect(m.col(1).approxEqAbs(c1, 0));
+    try std.testing.expect(m.row(0).approxEqAbs(Vec2.init(.{ 1, 3 }), 0));
+    try std.testing.expect(m.row(1).approxEqAbs(Vec2.init(.{ 2, 4 }), 0));
 }
 
 test "Mat: arithmetic" {
@@ -2080,17 +2171,17 @@ test "Mat: arithmetic" {
     });
 
     const sum = a.add(b);
-    try std.testing.expect(sum.col(0).eql(Vec2.init(.{ 6, 8 }), 0));
-    try std.testing.expect(sum.col(1).eql(Vec2.init(.{ 10, 12 }), 0));
+    try std.testing.expect(sum.col(0).approxEqAbs(Vec2.init(.{ 6, 8 }), 0));
+    try std.testing.expect(sum.col(1).approxEqAbs(Vec2.init(.{ 10, 12 }), 0));
 
     const diff = a.sub(b);
-    try std.testing.expect(diff.col(0).eql(Vec2.init(.{ -4, -4 }), 0));
-    try std.testing.expect(diff.col(1).eql(Vec2.init(.{ -4, -4 }), 0));
+    try std.testing.expect(diff.col(0).approxEqAbs(Vec2.init(.{ -4, -4 }), 0));
+    try std.testing.expect(diff.col(1).approxEqAbs(Vec2.init(.{ -4, -4 }), 0));
 
     const scaled = a.scale(2);
-    try std.testing.expect(scaled.col(0).eql(Vec2.init(.{ 2, 4 }), 0));
+    try std.testing.expect(scaled.col(0).approxEqAbs(Vec2.init(.{ 2, 4 }), 0));
 
-    try std.testing.expect(a.neg().add(a).eql(Mat2.zero, 0));
+    try std.testing.expect(a.neg().add(a).approxEqAbs(Mat2.zero, 0));
 }
 
 test "Mat2: multiply" {
@@ -2108,8 +2199,8 @@ test "Mat2: multiply" {
     // AB: col0 = A * b_col0 = [1*5+3*6, 2*5+4*6] = [23, 34]
     //     col1 = A * b_col1 = [1*7+3*8, 2*7+4*8] = [31, 46]
     const ab = a.mul(b);
-    try std.testing.expect(ab.col(0).eql(Vec2.init(.{ 23, 34 }), 0));
-    try std.testing.expect(ab.col(1).eql(Vec2.init(.{ 31, 46 }), 0));
+    try std.testing.expect(ab.col(0).approxEqAbs(Vec2.init(.{ 23, 34 }), 0));
+    try std.testing.expect(ab.col(1).approxEqAbs(Vec2.init(.{ 31, 46 }), 0));
 }
 
 test "Mat: mulVec" {
@@ -2119,7 +2210,7 @@ test "Mat: mulVec" {
         Vec3.init(.{ 0, 0, 1 }),
     });
     const v = Vec3.init(.{ 2, 3, 4 });
-    try std.testing.expect(m.mulVec(v).eql(v, 0));
+    try std.testing.expect(m.mulVec(v).approxEqAbs(v, 0));
 
     // Scale x by 2
     const s = Mat3.fromCols(.{
@@ -2127,7 +2218,7 @@ test "Mat: mulVec" {
         Vec3.init(.{ 0, 1, 0 }),
         Vec3.init(.{ 0, 0, 1 }),
     });
-    try std.testing.expect(s.mulVec(v).eql(Vec3.init(.{ 4, 3, 4 }), 0));
+    try std.testing.expect(s.mulVec(v).approxEqAbs(Vec3.init(.{ 4, 3, 4 }), 0));
 }
 
 test "Mat: transpose" {
@@ -2136,16 +2227,16 @@ test "Mat: transpose" {
         Vec2.init(.{ 3, 4 }),
     });
     const mt = m.transpose();
-    try std.testing.expect(mt.col(0).eql(Vec2.init(.{ 1, 3 }), 0));
-    try std.testing.expect(mt.col(1).eql(Vec2.init(.{ 2, 4 }), 0));
+    try std.testing.expect(mt.col(0).approxEqAbs(Vec2.init(.{ 1, 3 }), 0));
+    try std.testing.expect(mt.col(1).approxEqAbs(Vec2.init(.{ 2, 4 }), 0));
 
     // Double transpose = original
-    try std.testing.expect(mt.transpose().eql(m, 0));
+    try std.testing.expect(mt.transpose().approxEqAbs(m, 0));
 }
 
 test "Mat: transpose of identity is identity" {
-    try std.testing.expect(Mat3.identity.transpose().eql(Mat3.identity, 0));
-    try std.testing.expect(Mat4.identity.transpose().eql(Mat4.identity, 0));
+    try std.testing.expect(Mat3.identity.transpose().approxEqAbs(Mat3.identity, 0));
+    try std.testing.expect(Mat4.identity.transpose().approxEqAbs(Mat4.identity, 0));
 }
 
 test "Mat: trace" {
@@ -2202,8 +2293,8 @@ test "Mat2: inverse" {
     });
     const inv = m.inverse();
     // M * M^-1 = I
-    if (!m.mul(inv).eql(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
-    if (!inv.mul(m).eql(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mul(inv).approxEqAbs(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!inv.mul(m).approxEqAbs(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Mat3: inverse" {
@@ -2213,32 +2304,32 @@ test "Mat3: inverse" {
         Vec3.init(.{ 3, 6, 10 }),
     });
     const inv = m.inverse();
-    if (!m.mul(inv).eql(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
-    if (!inv.mul(m).eql(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mul(inv).approxEqAbs(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!inv.mul(m).approxEqAbs(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Mat4: inverse" {
     // Translation inverse
     const t = Mat4.translation(Vec3.init(.{ 3, 4, 5 }));
     const t_inv = t.inverse();
-    if (!t.mul(t_inv).eql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!t.mul(t_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 
     // Rotation inverse
     const pi = math.pi;
     const r = Mat4.rotation(Vec3.init(.{ 1, 1, 1 }).normalize(), pi / 3.0);
     const r_inv = r.inverse();
-    if (!r.mul(r_inv).eql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!r.mul(r_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 
     // Combined transform
     const m = t.mul(r).mul(Mat4.scaling(Vec3.init(.{ 2, 3, 4 })));
     const m_inv = m.inverse();
-    if (!m.mul(m_inv).eql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
-    if (!m_inv.mul(m).eql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mul(m_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m_inv.mul(m).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Mat4: identity mulVec" {
     const v = Vec4.init(.{ 1, 2, 3, 4 });
-    try std.testing.expect(Mat4.identity.mulVec(v).eql(v, 0));
+    try std.testing.expect(Mat4.identity.mulVec(v).approxEqAbs(v, 0));
 }
 
 test "Mat: mul associativity" {
@@ -2256,7 +2347,7 @@ test "Mat: mul associativity" {
     });
 
     // (A*B)*C == A*(B*C)
-    try std.testing.expect(a.mul(b).mul(c).eql(a.mul(b.mul(c)), 0));
+    try std.testing.expect(a.mul(b).mul(c).approxEqAbs(a.mul(b.mul(c)), 0));
 }
 
 test "Rotor2: fromAngle + rotate" {
@@ -2266,16 +2357,16 @@ test "Rotor2: fromAngle + rotate" {
 
     // 90° CCW: e1 → e2
     const r90 = Rot2.fromAngle(pi / 2.0);
-    if (!r90.rotate(e1).eql(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // 180°: e1 → -e1
     const r180 = Rot2.fromAngle(pi);
-    if (!r180.rotate(e1).eql(Vec2.init(.{ -1, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEqAbs(Vec2.init(.{ -1, 0 }), eps_normal)) return error.TestUnexpectedResult;
 
     // 45°
     const r45 = Rot2.fromAngle(pi / 4.0);
     const s = @sqrt(2.0) / 2.0;
-    if (!r45.rotate(e1).eql(Vec2.init(.{ s, s }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r45.rotate(e1).approxEqAbs(Vec2.init(.{ s, s }), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: fromVecs" {
@@ -2284,15 +2375,15 @@ test "Rotor2: fromVecs" {
 
     // from e1 to e2 (90° CCW)
     const r = Rot2.fromVecs(e1, e2);
-    if (!r.rotate(e1).eql(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // from e2 to e1 (90° CW)
     const r2 = Rot2.fromVecs(e2, e1);
-    if (!r2.rotate(e2).eql(e1, eps_normal)) return error.TestUnexpectedResult;
+    if (!r2.rotate(e2).approxEqAbs(e1, eps_normal)) return error.TestUnexpectedResult;
 
     // 180° edge case
     const r180 = Rot2.fromVecs(e1, Vec2.init(.{ -1, 0 }));
-    if (!r180.rotate(e1).eql(Vec2.init(.{ -1, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEqAbs(Vec2.init(.{ -1, 0 }), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: mul composes rotations" {
@@ -2302,7 +2393,7 @@ test "Rotor2: mul composes rotations" {
     // Two 45° rotations = one 90°
     const r45 = Rot2.fromAngle(pi / 4.0);
     const r90 = r45.mul(r45);
-    if (!r90.rotate(e1).eql(Vec2.init(.{ 0, 1 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEqAbs(Vec2.init(.{ 0, 1 }), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: reverse undoes rotation" {
@@ -2311,7 +2402,7 @@ test "Rotor2: reverse undoes rotation" {
     const r = Rot2.fromAngle(pi / 3.0);
     const rotated = r.rotate(v);
     const back = r.reverse().rotate(rotated);
-    if (!back.eql(v, eps_normal)) return error.TestUnexpectedResult;
+    if (!back.approxEqAbs(v, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: angle roundtrip" {
@@ -2328,7 +2419,7 @@ test "Rotor2: toMat2 matches rotate" {
     const r = Rot2.fromAngle(pi / 3.0);
     const m = r.toMat2();
     const v = Vec2.init(.{ 2, -1 });
-    if (!m.mulVec(v).eql(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mulVec(v).approxEqAbs(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: slerp endpoints" {
@@ -2355,15 +2446,15 @@ test "Rotor3: fromAxisAngle + rotate" {
 
     // 90° around z: e1 → e2
     const rz = Rot3.fromAxisAngle(pi / 2.0, e3);
-    if (!rz.rotate(e1).eql(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!rz.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // 90° around y: e1 → -e3
     const ry = Rot3.fromAxisAngle(pi / 2.0, e2);
-    if (!ry.rotate(e1).eql(Vec3.init(.{ 0, 0, -1 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!ry.rotate(e1).approxEqAbs(Vec3.init(.{ 0, 0, -1 }), eps_normal)) return error.TestUnexpectedResult;
 
     // 90° around x: e2 → e3
     const rx = Rot3.fromAxisAngle(pi / 2.0, e1);
-    if (!rx.rotate(e2).eql(e3, eps_normal)) return error.TestUnexpectedResult;
+    if (!rx.rotate(e2).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: fromVecs" {
@@ -2373,15 +2464,15 @@ test "Rotor3: fromVecs" {
 
     // e1 → e2
     const r = Rot3.fromVecs(e1, e2);
-    if (!r.rotate(e1).eql(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // e1 → e3
     const r2 = Rot3.fromVecs(e1, e3);
-    if (!r2.rotate(e1).eql(e3, eps_normal)) return error.TestUnexpectedResult;
+    if (!r2.rotate(e1).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
 
     // 180° edge case: e1 → -e1
     const r180 = Rot3.fromVecs(e1, Vec3.init(.{ -1, 0, 0 }));
-    if (!r180.rotate(e1).eql(Vec3.init(.{ -1, 0, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEqAbs(Vec3.init(.{ -1, 0, 0 }), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: mul composes rotations" {
@@ -2392,7 +2483,7 @@ test "Rotor3: mul composes rotations" {
     // Two 45° around z = one 90° around z
     const r45 = Rot3.fromAxisAngle(pi / 4.0, e3);
     const r90 = r45.mul(r45);
-    if (!r90.rotate(e1).eql(Vec3.init(.{ 0, 1, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEqAbs(Vec3.init(.{ 0, 1, 0 }), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: reverse undoes rotation" {
@@ -2400,7 +2491,7 @@ test "Rotor3: reverse undoes rotation" {
     const v = Vec3.init(.{ 1, 2, 3 });
     const r = Rot3.fromAxisAngle(pi / 5.0, Vec3.init(.{ 1, 1, 1 }).normalize());
     const back = r.reverse().rotate(r.rotate(v));
-    if (!back.eql(v, eps_normal)) return error.TestUnexpectedResult;
+    if (!back.approxEqAbs(v, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: toMat3 matches rotate" {
@@ -2408,7 +2499,7 @@ test "Rotor3: toMat3 matches rotate" {
     const r = Rot3.fromAxisAngle(pi / 3.0, Vec3.init(.{ 0, 1, 1 }).normalize());
     const m = r.toMat3();
     const v = Vec3.init(.{ 2, -1, 3 });
-    if (!m.mulVec(v).eql(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mulVec(v).approxEqAbs(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: toMat4 matches rotate" {
@@ -2448,69 +2539,69 @@ test "Mat3: translation (2D homogeneous)" {
     const t = Mat3.translation(Vec2.init(.{ 5, 7 }));
 
     // Identity with last column set to (5, 7, 1)
-    try std.testing.expect(t.col(0).eql(Vec3.init(.{ 1, 0, 0 }), 0));
-    try std.testing.expect(t.col(1).eql(Vec3.init(.{ 0, 1, 0 }), 0));
-    try std.testing.expect(t.col(2).eql(Vec3.init(.{ 5, 7, 1 }), 0));
+    try std.testing.expect(t.col(0).approxEqAbs(Vec3.init(.{ 1, 0, 0 }), 0));
+    try std.testing.expect(t.col(1).approxEqAbs(Vec3.init(.{ 0, 1, 0 }), 0));
+    try std.testing.expect(t.col(2).approxEqAbs(Vec3.init(.{ 5, 7, 1 }), 0));
 
     // Translating a 2D point (w=1)
     const p = Vec3.init(.{ 1, 2, 1 });
-    try std.testing.expect(t.mulVec(p).eql(Vec3.init(.{ 6, 9, 1 }), 0));
+    try std.testing.expect(t.mulVec(p).approxEqAbs(Vec3.init(.{ 6, 9, 1 }), 0));
 
     // Direction (w=0) unaffected
     const d = Vec3.init(.{ 1, 0, 0 });
-    try std.testing.expect(t.mulVec(d).eql(d, 0));
+    try std.testing.expect(t.mulVec(d).approxEqAbs(d, 0));
 }
 
 test "Mat4: translation" {
     const t = Mat4.translation(Vec3.init(.{ 3, 4, 5 }));
 
     // Should be identity with column 3 set to (3, 4, 5, 1)
-    try std.testing.expect(t.col(0).eql(Vec4.init(.{ 1, 0, 0, 0 }), 0));
-    try std.testing.expect(t.col(1).eql(Vec4.init(.{ 0, 1, 0, 0 }), 0));
-    try std.testing.expect(t.col(2).eql(Vec4.init(.{ 0, 0, 1, 0 }), 0));
-    try std.testing.expect(t.col(3).eql(Vec4.init(.{ 3, 4, 5, 1 }), 0));
+    try std.testing.expect(t.col(0).approxEqAbs(Vec4.init(.{ 1, 0, 0, 0 }), 0));
+    try std.testing.expect(t.col(1).approxEqAbs(Vec4.init(.{ 0, 1, 0, 0 }), 0));
+    try std.testing.expect(t.col(2).approxEqAbs(Vec4.init(.{ 0, 0, 1, 0 }), 0));
+    try std.testing.expect(t.col(3).approxEqAbs(Vec4.init(.{ 3, 4, 5, 1 }), 0));
 
     // Translating a point (w=1)
     const p = Vec4.init(.{ 1, 2, 3, 1 });
     const tp = t.mulVec(p);
-    try std.testing.expect(tp.eql(Vec4.init(.{ 4, 6, 8, 1 }), 0));
+    try std.testing.expect(tp.approxEqAbs(Vec4.init(.{ 4, 6, 8, 1 }), 0));
 
     // Translating a direction (w=0) should not change it
     const d = Vec4.init(.{ 1, 0, 0, 0 });
-    try std.testing.expect(t.mulVec(d).eql(d, 0));
+    try std.testing.expect(t.mulVec(d).approxEqAbs(d, 0));
 }
 
 test "Mat2: scaling" {
     const s = Mat2.scaling(Vec2.init(.{ 3, 5 }));
-    try std.testing.expect(s.col(0).eql(Vec2.init(.{ 3, 0 }), 0));
-    try std.testing.expect(s.col(1).eql(Vec2.init(.{ 0, 5 }), 0));
+    try std.testing.expect(s.col(0).approxEqAbs(Vec2.init(.{ 3, 0 }), 0));
+    try std.testing.expect(s.col(1).approxEqAbs(Vec2.init(.{ 0, 5 }), 0));
 
     const v = Vec2.init(.{ 2, 4 });
-    try std.testing.expect(s.mulVec(v).eql(Vec2.init(.{ 6, 20 }), 0));
+    try std.testing.expect(s.mulVec(v).approxEqAbs(Vec2.init(.{ 6, 20 }), 0));
 }
 
 test "Mat3: scaling (2D homogeneous)" {
     const s = Mat3.scaling(Vec2.init(.{ 2, 3 }));
-    try std.testing.expect(s.col(0).eql(Vec3.init(.{ 2, 0, 0 }), 0));
-    try std.testing.expect(s.col(1).eql(Vec3.init(.{ 0, 3, 0 }), 0));
-    try std.testing.expect(s.col(2).eql(Vec3.init(.{ 0, 0, 1 }), 0));
+    try std.testing.expect(s.col(0).approxEqAbs(Vec3.init(.{ 2, 0, 0 }), 0));
+    try std.testing.expect(s.col(1).approxEqAbs(Vec3.init(.{ 0, 3, 0 }), 0));
+    try std.testing.expect(s.col(2).approxEqAbs(Vec3.init(.{ 0, 0, 1 }), 0));
 
     // Scale a 2D point (w=1)
     const p = Vec3.init(.{ 4, 5, 1 });
-    try std.testing.expect(s.mulVec(p).eql(Vec3.init(.{ 8, 15, 1 }), 0));
+    try std.testing.expect(s.mulVec(p).approxEqAbs(Vec3.init(.{ 8, 15, 1 }), 0));
 }
 
 test "Mat4: scaling" {
     const s = Mat4.scaling(Vec3.init(.{ 2, 3, 4 }));
 
     // Diagonal should be (2, 3, 4, 1)
-    try std.testing.expect(s.col(0).eql(Vec4.init(.{ 2, 0, 0, 0 }), 0));
-    try std.testing.expect(s.col(1).eql(Vec4.init(.{ 0, 3, 0, 0 }), 0));
-    try std.testing.expect(s.col(2).eql(Vec4.init(.{ 0, 0, 4, 0 }), 0));
-    try std.testing.expect(s.col(3).eql(Vec4.init(.{ 0, 0, 0, 1 }), 0));
+    try std.testing.expect(s.col(0).approxEqAbs(Vec4.init(.{ 2, 0, 0, 0 }), 0));
+    try std.testing.expect(s.col(1).approxEqAbs(Vec4.init(.{ 0, 3, 0, 0 }), 0));
+    try std.testing.expect(s.col(2).approxEqAbs(Vec4.init(.{ 0, 0, 4, 0 }), 0));
+    try std.testing.expect(s.col(3).approxEqAbs(Vec4.init(.{ 0, 0, 0, 1 }), 0));
 
     const v = Vec4.init(.{ 1, 1, 1, 1 });
-    try std.testing.expect(s.mulVec(v).eql(Vec4.init(.{ 2, 3, 4, 1 }), 0));
+    try std.testing.expect(s.mulVec(v).approxEqAbs(Vec4.init(.{ 2, 3, 4, 1 }), 0));
 }
 
 test "Mat4: lookAt" {
@@ -2613,7 +2704,7 @@ test "Mat2: rotation" {
     try std.testing.expect(@abs(rv.v[1] - 1.0) < eps);
 
     // 0° should be identity
-    try std.testing.expect(Mat2.rotation(0).eql(Mat2.identity, 0));
+    try std.testing.expect(Mat2.rotation(0).approxEqAbs(Mat2.identity, 0));
 }
 
 test "Mat3: rotation (2D homogeneous)" {
@@ -2659,7 +2750,7 @@ test "Mat4: rotation (axis-angle)" {
     try std.testing.expect(@abs(rxv.v[2] - 1.0) < eps);
 
     // Identity rotation (0 angle)
-    try std.testing.expect(Mat4.rotation(e3, 0).eql(Mat4.identity, 0));
+    try std.testing.expect(Mat4.rotation(e3, 0).approxEqAbs(Mat4.identity, 0));
 }
 
 test "Mat3: fromMat4" {
@@ -2671,9 +2762,9 @@ test "Mat3: fromMat4" {
         Vec4.init(.{ 13, 14, 15, 1 }),
     });
     const m3 = Mat3.fromMat4(m4);
-    try std.testing.expect(m3.col(0).eql(Vec3.init(.{ 1, 2, 3 }), 0));
-    try std.testing.expect(m3.col(1).eql(Vec3.init(.{ 5, 6, 7 }), 0));
-    try std.testing.expect(m3.col(2).eql(Vec3.init(.{ 9, 10, 11 }), 0));
+    try std.testing.expect(m3.col(0).approxEqAbs(Vec3.init(.{ 1, 2, 3 }), 0));
+    try std.testing.expect(m3.col(1).approxEqAbs(Vec3.init(.{ 5, 6, 7 }), 0));
+    try std.testing.expect(m3.col(2).approxEqAbs(Vec3.init(.{ 9, 10, 11 }), 0));
 
     // Roundtrip: rotation Mat4 → Mat3 should match Rotor3.toMat3
     const pi = math.pi;
@@ -2681,7 +2772,7 @@ test "Mat3: fromMat4" {
     const rot4 = Mat4.rotation(axis, pi / 3.0);
     const rot3 = Mat3.fromMat4(rot4);
     const rotor = Rot3.fromAxisAngle(pi / 3.0, axis);
-    if (!rot3.eql(rotor.toMat3(), eps_normal)) return error.TestUnexpectedResult;
+    if (!rot3.approxEqAbs(rotor.toMat3(), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: fromEuler basic" {
@@ -2692,15 +2783,15 @@ test "Rotor3: fromEuler basic" {
 
     // Pure yaw 90° around y: e1 → -e3
     const r_yaw = Rot3.fromEuler(pi / 2.0, 0, 0);
-    if (!r_yaw.rotate(e1).eql(Vec3.init(.{ 0, 0, -1 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r_yaw.rotate(e1).approxEqAbs(Vec3.init(.{ 0, 0, -1 }), eps_normal)) return error.TestUnexpectedResult;
 
     // Pure pitch 90° around x: e2 → e3
     const r_pitch = Rot3.fromEuler(0, pi / 2.0, 0);
-    if (!r_pitch.rotate(e2).eql(e3, eps_normal)) return error.TestUnexpectedResult;
+    if (!r_pitch.rotate(e2).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
 
     // Pure roll 90° around z: e1 → e2
     const r_roll = Rot3.fromEuler(0, 0, pi / 2.0);
-    if (!r_roll.rotate(e1).eql(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r_roll.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
 }
 
 // ── Versor2 tests ──
@@ -2708,7 +2799,7 @@ test "Rotor3: fromEuler basic" {
 test "Versor2: identity" {
     const v = Vec2.init(.{ 3, 4 });
     const result = Versor2.identity.apply(v);
-    try std.testing.expect(result.eql(v, eps_normal));
+    try std.testing.expect(result.approxEqAbs(v, eps_normal));
 }
 
 test "Versor2: rotation matches Rot2" {
@@ -2719,7 +2810,7 @@ test "Versor2: rotation matches Rot2" {
     const rot = Rot2.fromAngle(angle);
     const versor = Versor2.fromAngle(angle);
 
-    try std.testing.expect(rot.rotate(v).eql(versor.apply(v), eps_normal));
+    try std.testing.expect(rot.rotate(v).approxEqAbs(versor.apply(v), eps_normal));
 }
 
 test "Versor2: reflection across Y axis" {
@@ -2727,14 +2818,14 @@ test "Versor2: reflection across Y axis" {
     const refl = Versor2.fromReflection(Vec2.init(.{ 1, 0 }));
     const v = Vec2.init(.{ 3, 4 });
     const result = refl.apply(v);
-    try std.testing.expect(result.eql(Vec2.init(.{ -3, 4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ -3, 4 }), eps_normal));
     try std.testing.expectEqual(Versor2.Parity.odd, refl.parity);
 }
 
 test "Versor2: reflection across X axis" {
     const refl = Versor2.fromReflection(Vec2.init(.{ 0, 1 }));
     const result = refl.apply(Vec2.init(.{ 3, 4 }));
-    try std.testing.expect(result.eql(Vec2.init(.{ 3, -4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ 3, -4 }), eps_normal));
 }
 
 test "Versor2: two reflections compose to rotation" {
@@ -2746,7 +2837,7 @@ test "Versor2: two reflections compose to rotation" {
 
     const v = Vec2.init(.{ 3, 4 });
     const result = composed.apply(v);
-    try std.testing.expect(result.eql(Vec2.init(.{ -3, -4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ -3, -4 }), eps_normal));
 }
 
 test "Versor2: mul applies b first then a" {
@@ -2758,7 +2849,7 @@ test "Versor2: mul applies b first then a" {
     const step1 = refl.apply(v); // (-1, 0)
     const step2 = rot.apply(step1); // (0, -1)
     const result = composed.apply(v);
-    try std.testing.expect(result.eql(step2, eps_normal));
+    try std.testing.expect(result.approxEqAbs(step2, eps_normal));
 }
 
 test "Versor2: roundtrip toRotor/fromRotor" {
@@ -2774,7 +2865,7 @@ test "Versor2: toMat2 rotation" {
     const angle: f32 = math.pi / 4.0;
     const versor = Versor2.fromAngle(angle);
     const rot = Rot2.fromAngle(angle);
-    try std.testing.expect(versor.toMat2().eql(rot.toMat2(), eps_normal));
+    try std.testing.expect(versor.toMat2().approxEqAbs(rot.toMat2(), eps_normal));
 }
 
 test "Versor2: toMat2 reflection" {
@@ -2791,8 +2882,8 @@ test "Versor2: slerp endpoints" {
     const s0 = Versor2.slerp(r0, r1, 0);
     const s1 = Versor2.slerp(r0, r1, 1);
     const v = Vec2.init(.{ 1, 0 });
-    try std.testing.expect(s0.apply(v).eql(r0.apply(v), eps_normal));
-    try std.testing.expect(s1.apply(v).eql(r1.apply(v), eps_normal));
+    try std.testing.expect(s0.apply(v).approxEqAbs(r0.apply(v), eps_normal));
+    try std.testing.expect(s1.apply(v).approxEqAbs(r1.apply(v), eps_normal));
 }
 
 test "Versor2: slerp between reflections" {
@@ -2809,7 +2900,7 @@ test "Versor2: slerp between reflections" {
 test "Versor3: identity" {
     const v = Vec3.init(.{ 3, 4, 5 });
     const result = Versor3.identity.apply(v);
-    try std.testing.expect(result.eql(v, eps_normal));
+    try std.testing.expect(result.approxEqAbs(v, eps_normal));
 }
 
 test "Versor3: rotation matches Rot3" {
@@ -2821,7 +2912,7 @@ test "Versor3: rotation matches Rot3" {
     const rot = Rot3.fromAxisAngle(angle, axis);
     const versor = Versor3.fromRotor(rot);
 
-    try std.testing.expect(rot.rotate(v).eql(versor.apply(v), eps_normal));
+    try std.testing.expect(rot.rotate(v).approxEqAbs(versor.apply(v), eps_normal));
 }
 
 test "Versor3: fromAxisAngle matches Rot3 rotation" {
@@ -2832,31 +2923,31 @@ test "Versor3: fromAxisAngle matches Rot3 rotation" {
     // 90° around Y: (1,0,0) → (0,0,-1)
     const versor = Versor3.fromAxisAngle(pi / 2.0, axis);
     const result = versor.apply(v);
-    try std.testing.expect(result.eql(Vec3.init(.{ 0, 0, -1 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 0, 0, -1 }), eps_normal));
 
     // Also verify via Rot3
     const rot = Rot3.fromAxisAngle(pi / 2.0, axis);
-    try std.testing.expect(result.eql(rot.rotate(v), eps_normal));
+    try std.testing.expect(result.approxEqAbs(rot.rotate(v), eps_normal));
 }
 
 test "Versor3: reflection across YZ plane" {
     const refl = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
     const v = Vec3.init(.{ 3, 4, 5 });
     const result = refl.apply(v);
-    try std.testing.expect(result.eql(Vec3.init(.{ -3, 4, 5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -3, 4, 5 }), eps_normal));
     try std.testing.expectEqual(Versor3.Parity.odd, refl.parity);
 }
 
 test "Versor3: reflection across XZ plane" {
     const refl = Versor3.fromReflection(Vec3.init(.{ 0, 1, 0 }));
     const result = refl.apply(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.eql(Vec3.init(.{ 3, -4, 5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, -4, 5 }), eps_normal));
 }
 
 test "Versor3: reflection across XY plane" {
     const refl = Versor3.fromReflection(Vec3.init(.{ 0, 0, 1 }));
     const result = refl.apply(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.eql(Vec3.init(.{ 3, 4, -5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, 4, -5 }), eps_normal));
 }
 
 test "Versor3: two reflections compose to rotation" {
@@ -2868,7 +2959,7 @@ test "Versor3: two reflections compose to rotation" {
     // Two perpendicular reflections = 180° rotation around Z
     const v = Vec3.init(.{ 1, 0, 0 });
     const result = composed.apply(v);
-    try std.testing.expect(result.eql(Vec3.init(.{ -1, 0, 0 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -1, 0, 0 }), eps_normal));
 }
 
 test "Versor3: mul applies b first then a" {
@@ -2880,7 +2971,7 @@ test "Versor3: mul applies b first then a" {
     const step1 = refl.apply(v);
     const step2 = rot.apply(step1);
     const result = composed.apply(v);
-    try std.testing.expect(result.eql(step2, eps_normal));
+    try std.testing.expect(result.approxEqAbs(step2, eps_normal));
 }
 
 test "Versor3: three-way composition" {
@@ -2896,7 +2987,7 @@ test "Versor3: three-way composition" {
     const step2 = r2.apply(step1);
     const step3 = r3.apply(step2);
     const result = composed.apply(v);
-    try std.testing.expect(result.eql(step3, eps_loose));
+    try std.testing.expect(result.approxEqAbs(step3, eps_loose));
 }
 
 test "Versor3: roundtrip toRotor/fromRotor" {
@@ -2921,7 +3012,7 @@ test "Versor3: toMat3 rotation matches Rot3" {
     const angle: f32 = math.pi / 3.0;
     const versor = Versor3.fromAxisAngle(angle, axis);
     const rot = Rot3.fromAxisAngle(angle, axis);
-    try std.testing.expect(versor.toMat3().eql(rot.toMat3(), eps_normal));
+    try std.testing.expect(versor.toMat3().approxEqAbs(rot.toMat3(), eps_normal));
 }
 
 test "Versor3: toMat3 reflection has det = -1" {
@@ -2946,7 +3037,7 @@ test "Versor3: reverse inverts transformation" {
     const v = Vec3.init(.{ 1, 2, 3 });
     const forward = versor.apply(v);
     const back = versor.reverse().apply(forward);
-    try std.testing.expect(back.eql(v, eps_normal));
+    try std.testing.expect(back.approxEqAbs(v, eps_normal));
 }
 
 test "Versor3: reverse inverts reflection" {
@@ -2954,7 +3045,7 @@ test "Versor3: reverse inverts reflection" {
     const v = Vec3.init(.{ 1, 2, 3 });
     const forward = refl.apply(v);
     const back = refl.reverse().apply(forward);
-    try std.testing.expect(back.eql(v, eps_normal));
+    try std.testing.expect(back.approxEqAbs(v, eps_normal));
 }
 
 test "Versor3: slerp endpoints" {
@@ -2963,7 +3054,7 @@ test "Versor3: slerp endpoints" {
     const s1 = Versor3.slerp(r0, r1, 1);
     // At t=1, should match r1
     const v = Vec3.init(.{ 1, 0, 0 });
-    try std.testing.expect(s1.apply(v).eql(r1.apply(v), eps_normal));
+    try std.testing.expect(s1.apply(v).approxEqAbs(r1.apply(v), eps_normal));
 }
 
 test "Versor3: slerp between reflections" {
@@ -2986,20 +3077,20 @@ test "Versor3: det" {
 test "Mirror2: acrossY reflects X" {
     const m = Mirror2.acrossY;
     const result = m.applyPoint(Vec2.init(.{ 3, 4 }));
-    try std.testing.expect(result.eql(Vec2.init(.{ -3, 4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ -3, 4 }), eps_normal));
 }
 
 test "Mirror2: acrossX reflects Y" {
     const m = Mirror2.acrossX;
     const result = m.applyPoint(Vec2.init(.{ 3, 4 }));
-    try std.testing.expect(result.eql(Vec2.init(.{ 3, -4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ 3, -4 }), eps_normal));
 }
 
 test "Mirror2: offset origin" {
     const m = Mirror2.fromPlane(Vec2.init(.{ 1, 0 }), Vec2.init(.{ 5, 0 }));
     const result = m.applyPoint(Vec2.init(.{ 3, 7 }));
     // 3 is 2 left of X=5, reflected to X=7
-    try std.testing.expect(result.eql(Vec2.init(.{ 7, 7 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ 7, 7 }), eps_normal));
 }
 
 test "Mirror2: toVersor matches applyDir" {
@@ -3007,7 +3098,7 @@ test "Mirror2: toVersor matches applyDir" {
     const m = Mirror2.fromNormal(Vec2.init(.{ s2, s2 }));
     const versor = m.toVersor();
     const v = Vec2.init(.{ 1, 0 });
-    try std.testing.expect(m.applyDir(v).eql(versor.apply(v), eps_normal));
+    try std.testing.expect(m.applyDir(v).approxEqAbs(versor.apply(v), eps_normal));
 }
 
 // ── Mirror3 tests ──
@@ -3015,19 +3106,19 @@ test "Mirror2: toVersor matches applyDir" {
 test "Mirror3: acrossYZ reflects X" {
     const m = Mirror3.acrossYZ;
     const result = m.applyPoint(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.eql(Vec3.init(.{ -3, 4, 5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -3, 4, 5 }), eps_normal));
 }
 
 test "Mirror3: acrossXZ reflects Y" {
     const m = Mirror3.acrossXZ;
     const result = m.applyPoint(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.eql(Vec3.init(.{ 3, -4, 5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, -4, 5 }), eps_normal));
 }
 
 test "Mirror3: acrossXY reflects Z" {
     const m = Mirror3.acrossXY;
     const result = m.applyPoint(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.eql(Vec3.init(.{ 3, 4, -5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, 4, -5 }), eps_normal));
 }
 
 test "Mirror3: offset origin" {
@@ -3035,20 +3126,20 @@ test "Mirror3: offset origin" {
     const m = Mirror3.fromPlane(Vec3.init(.{ 0, 1, 0 }), Vec3.init(.{ 0, 5, 0 }));
     const result = m.applyPoint(Vec3.init(.{ 1, 3, 0 }));
     // 3 is 2 below Y=5, so reflected to Y=7
-    try std.testing.expect(result.eql(Vec3.init(.{ 1, 7, 0 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 1, 7, 0 }), eps_normal));
 }
 
 test "Mirror3: applyDir ignores origin" {
     const m = Mirror3.fromPlane(Vec3.init(.{ 1, 0, 0 }), Vec3.init(.{ 100, 0, 0 }));
     const result = m.applyDir(Vec3.init(.{ 1, 0, 0 }));
-    try std.testing.expect(result.eql(Vec3.init(.{ -1, 0, 0 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -1, 0, 0 }), eps_normal));
 }
 
 test "Mirror3: double reflection is identity" {
     const m = Mirror3.fromNormal(Vec3.init(.{ 0, 0, 1 }));
     const v = Vec3.init(.{ 3, 4, 5 });
     const result = m.applyPoint(m.applyPoint(v));
-    try std.testing.expect(result.eql(v, eps_normal));
+    try std.testing.expect(result.approxEqAbs(v, eps_normal));
 }
 
 test "Mirror3: toVersor matches applyDir" {
@@ -3056,7 +3147,7 @@ test "Mirror3: toVersor matches applyDir" {
     const m = Mirror3.fromNormal(Vec3.init(.{ s2, s2, 0 }));
     const versor = m.toVersor();
     const v = Vec3.init(.{ 1, 0, 0 });
-    try std.testing.expect(m.applyDir(v).eql(versor.apply(v), eps_normal));
+    try std.testing.expect(m.applyDir(v).approxEqAbs(versor.apply(v), eps_normal));
 }
 
 test "Mirror3: preserves length" {
@@ -3084,7 +3175,7 @@ test "Transform: translation-only" {
     const t = Transform.fromTranslation(Vec3.init(.{ 3, 4, 5 }));
     const m = t.toMat4();
     const expected = Mat4.translation(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(m.eql(expected, eps_normal));
+    try std.testing.expect(m.approxEqAbs(expected, eps_normal));
 }
 
 test "Transform: rotation-only" {
@@ -3094,7 +3185,7 @@ test "Transform: rotation-only" {
     const t = Transform.fromRotation(rot);
     const m = t.toMat4();
     const expected = rot.toMat4();
-    try std.testing.expect(m.eql(expected, eps_normal));
+    try std.testing.expect(m.approxEqAbs(expected, eps_normal));
 }
 
 test "Transform: TRS applies scale then rotation then translation" {
@@ -3109,4 +3200,28 @@ test "Transform: TRS applies scale then rotation then translation" {
     try std.testing.expectApproxEqAbs(@as(f32, 12.0), result.v[0], 1e-6);
     try std.testing.expectApproxEqAbs(@as(f32, 0.0), result.v[1], 1e-6);
     try std.testing.expectApproxEqAbs(@as(f32, 0.0), result.v[2], 1e-6);
+}
+
+test "checked normalization handles large input and rejects zero" {
+    const large = Vec3.splat(1.0e30);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), large.normalizeChecked().?.len(), 1e-6);
+    try std.testing.expectEqual(null, Vec3.zero.normalizeChecked());
+    try std.testing.expectEqual(null, (Rot2{ .a = 0, .b = 0 }).normalizeChecked());
+}
+
+test "numeric equality uses a separate tolerance and singular inverse is optional" {
+    const a = Vec2.init(.{ 1, 2 });
+    const b = Vec2.init(.{ 1.01, 2 });
+    try std.testing.expect(!a.eql(b));
+    try std.testing.expect(a.approxEqAbs(b, 0.02));
+    try std.testing.expectEqual(null, Mat2.zero.inverseChecked());
+    try std.testing.expect(Mat2.identity.inverseChecked().?.eql(Mat2.identity));
+    const U = VecType(2, u32);
+    try std.testing.expect(U.init(.{ 0, 7 }).sign().eql(U.init(.{ 0, 1 })));
+}
+
+test "signed vector magnitudes fit unsigned lanes at minimum signed value" {
+    const signed = VecType(2, i32).init(.{ math.minInt(i32), -3 });
+    const expected = VecType(2, u32).init(.{ 1 << 31, 3 });
+    try std.testing.expect(signed.abs().eql(expected));
 }

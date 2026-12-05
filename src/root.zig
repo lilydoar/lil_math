@@ -22,6 +22,7 @@
 //!   The `interp` namespace provides easing functions.
 //! - **Mesh topology** — `HalfEdgeMesh` and its half-edge, vertex, and face IDs.
 
+const std = @import("std");
 const linalg = @import("linalg.zig");
 const direction = @import("dir.zig");
 const halfedge = @import("halfedge.zig");
@@ -89,15 +90,13 @@ pub const Dir8 = direction.Dir8;
 pub const Dir6 = direction.Dir6;
 pub const Dir26 = direction.Dir26;
 
-pub const DirSet2 = direction.DirSetType(direction.Dir2);
-pub const DirSet4 = direction.DirSetType(direction.Dir4);
-pub const DirSet8 = direction.DirSetType(direction.Dir8);
-pub const DirSet6 = direction.DirSetType(direction.Dir6);
-pub const DirSet26 = direction.DirSetType(direction.Dir26);
+pub const DirSet2 = std.EnumSet(direction.Dir2);
+pub const DirSet4 = std.EnumSet(direction.Dir4);
+pub const DirSet8 = std.EnumSet(direction.Dir8);
+pub const DirSet6 = std.EnumSet(direction.Dir6);
+pub const DirSet26 = std.EnumSet(direction.Dir26);
 
 pub const Ori24 = direction.Ori24;
-
-pub const DirSetType = direction.DirSetType;
 
 pub const HalfEdgeMesh = halfedge.HalfEdgeMesh;
 pub const HalfEdgeId = halfedge.HalfEdgeId;
@@ -148,6 +147,7 @@ pub const Versor3d = linalg.Versor3Type(f64);
 
 pub const Versor2Type = linalg.Versor2Type;
 pub const Versor3Type = linalg.Versor3Type;
+pub const HitInterval = geometry.HitInterval;
 pub const RayType = geometry.RayType;
 pub const SegmentType = geometry.SegmentType;
 pub const AabbType = geometry.AabbType;

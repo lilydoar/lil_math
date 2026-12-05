@@ -11,8 +11,8 @@
 //!
 //! test "sample halfway through a transition" {
 //!     var pos = math.Interp3.init(.{ 0, 0, 0 });
-//!     pos.setDuration(0.5);
-//!     pos.set(.{ 10, 0, 0 }, 2.0);
+//!     try pos.setDuration(0.5);
+//!     try pos.set(.{ 10, 0, 0 }, 2.0);
 //!     try std.testing.expectEqual(@as(f32, 5), pos.get(2.25)[0]);
 //! }
 //! ```
@@ -50,6 +50,16 @@ const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 /// and reproduce a value when both endpoints are equal. Use `Blend` for
 /// common kernels or pass a custom function such as `InterpType(T, f64, &blend)`.
 pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *const fn (T, T, f32) T) type {
+    return Interpolator(T, Time, blendFn, null);
+}
+
+fn Interpolator(
+    comptime T: type,
+    comptime Time: type,
+    comptime blendFn: *const fn (T, T, f32) T,
+    comptime compatible: ?*const fn (T, T) bool,
+) type {
+    if (@typeInfo(Time) != .float) @compileError("interpolation requires a float time type");
     return struct {
         /// Value at the beginning of the current transition.
         /// Updated by `set` to the sampled value at the moment of retargeting,
@@ -60,13 +70,10 @@ pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *cons
         /// Absolute time (same unit as arguments to `get`/`set`) at which the
         /// current transition began.
         start_time: Time,
-        /// Reciprocal of the transition duration in time units.
-        /// A `speed` of 2.0 means the transition completes in 0.5 time units.
-        /// Defaults to 1.0 (one time unit per transition). Set via `setDuration`.
-        speed: Time = 1.0,
-        /// Easing curve applied to the normalized `t` before blending.
+        /// Duration in the same unit as the timestamps.
+        duration: Time = 1,
+        /// Easing curve applied to normalized progress.
         /// Use a curve with `f(0) == 0` to preserve continuity when retargeting.
-        /// Sampling before the transition starts can pass a negative argument.
         easing_fn: *const fn (f32) f32 = &linear,
 
         const Self = @This();
@@ -80,47 +87,45 @@ pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *cons
             };
         }
 
-        /// Samples the interpolated value at `current_time`.
-        ///
-        /// Returns `end` directly once the duration has elapsed. Before then,
-        /// passes normalized elapsed time through the easing function and sends
-        /// its result to the blend kernel. A time before `start_time` yields
-        /// negative normalized elapsed time.
+        /// Samples the transition, returning the start before it begins and
+        /// the exact end once its duration has elapsed.
         pub fn get(self: Self, current_time: Time) T {
             const elapsed = current_time - self.start_time;
-            const t: f32 = @floatCast(elapsed * self.speed);
-            if (t >= 1.0) return self.end;
+            if (!(elapsed >= 0)) return self.start;
+            if (elapsed >= self.duration) return self.end;
+            const t: f32 = @min(@as(f32, @floatCast(elapsed / self.duration)), 0x1.fffffep-1);
             const eased = self.easing_fn(t);
+            if (eased == 0) return self.start;
+            if (eased == 1) return self.end;
             return blendFn(self.start, self.end, eased);
         }
 
-        /// Begins a new transition toward `new_value` starting at `current_time`.
-        ///
-        /// Uses the value sampled by `get(current_time)` as the new start.
-        /// The new transition uses the configured duration.
-        pub fn set(self: *Self, new_value: T, current_time: Time) void {
-            self.start = self.get(current_time);
+        /// Retargets from the current sampled value. On error, preserves the transition.
+        pub fn set(self: *Self, new_value: T, current_time: Time) error{ InvalidTime, IncompatibleEndpoints }!void {
+            if (!math.isFinite(current_time)) return error.InvalidTime;
+            const start = self.get(current_time);
+            if (compatible) |check| {
+                if (!check(start, new_value)) return error.IncompatibleEndpoints;
+            }
+            self.start = start;
             self.end = new_value;
             self.start_time = current_time;
         }
 
-        /// Sets the duration for the current and subsequent transitions.
-        /// Requires a positive duration. The current start time is preserved.
-        pub fn setDuration(self: *Self, duration: Time) void {
-            self.speed = 1.0 / duration;
+        /// Sets a finite, positive duration for the current and subsequent transitions.
+        pub fn setDuration(self: *Self, duration: Time) error{InvalidDuration}!void {
+            if (!(duration > 0) or !math.isFinite(duration)) return error.InvalidDuration;
+            self.duration = duration;
         }
 
-        /// Returns true once the configured duration has elapsed, independently
-        /// of the easing function or sampled value.
+        /// Returns true once the configured duration has elapsed.
         pub fn isDone(self: Self, current_time: Time) bool {
-            const t: f32 = @floatCast((current_time - self.start_time) * self.speed);
-            return t >= 1.0;
+            return current_time - self.start_time >= self.duration;
         }
 
         /// Returns elapsed time divided by duration, clamped to `[0, 1]` before easing.
-        pub fn progress(self: Self, current_time: Time) f32 {
-            const t: f32 = @floatCast((current_time - self.start_time) * self.speed);
-            return @min(1.0, @max(0.0, t));
+        pub fn progress(self: Self, current_time: Time) Time {
+            return @min(1, @max(0, (current_time - self.start_time) / self.duration));
         }
     };
 }
@@ -196,12 +201,21 @@ pub const InterpRot2d = InterpType(linalg.Rotor2Type(f64), f64, Blend.rotation(l
 pub const InterpRot3d = InterpType(linalg.Rotor3Type(f64), f64, Blend.rotation(linalg.Rotor3Type(f64)));
 
 // Versor (f32) — interpolation within same parity (rotation or reflection)
-pub const InterpVersor2 = InterpType(linalg.Versor2Type(f32), f32, Blend.rotation(linalg.Versor2Type(f32)));
-pub const InterpVersor3 = InterpType(linalg.Versor3Type(f32), f32, Blend.rotation(linalg.Versor3Type(f32)));
+fn VersorInterpolator(comptime V: type, comptime Time: type) type {
+    const Check = struct {
+        fn sameParity(a: V, b: V) bool {
+            return a.parity == b.parity;
+        }
+    };
+    return Interpolator(V, Time, Blend.rotation(V), &Check.sameParity);
+}
+
+pub const InterpVersor2 = VersorInterpolator(linalg.Versor2Type(f32), f32);
+pub const InterpVersor3 = VersorInterpolator(linalg.Versor3Type(f32), f32);
 
 // Versor (f64)
-pub const InterpVersor2d = InterpType(linalg.Versor2Type(f64), f64, Blend.rotation(linalg.Versor2Type(f64)));
-pub const InterpVersor3d = InterpType(linalg.Versor3Type(f64), f64, Blend.rotation(linalg.Versor3Type(f64)));
+pub const InterpVersor2d = VersorInterpolator(linalg.Versor2Type(f64), f64);
+pub const InterpVersor3d = VersorInterpolator(linalg.Versor3Type(f64), f64);
 
 // ---------------------------------------------------------------------------
 // Easing functions
@@ -301,8 +315,8 @@ test "init returns initial value at any time" {
 
 test "linear interpolation start, mid, end" {
     var v = Interp.init(0.0);
-    v.set(10.0, 0.0);
-    v.setDuration(1.0);
+    try v.set(10.0, 0.0);
+    try v.setDuration(1.0);
 
     try expectApproxEqAbs(0.0, v.get(0.0), tolerance);
     try expectApproxEqAbs(5.0, v.get(0.5), tolerance);
@@ -313,16 +327,16 @@ test "linear interpolation start, mid, end" {
 
 test "mid-transition retarget has no discontinuity" {
     var v = Interp.init(0.0);
-    v.set(10.0, 0.0);
-    v.setDuration(1.0);
+    try v.set(10.0, 0.0);
+    try v.setDuration(1.0);
 
     // At t=0.5, value should be 5.0
     const mid_value = v.get(0.5);
     try expectApproxEqAbs(5.0, mid_value, tolerance);
 
     // Retarget to 20.0 at t=0.5
-    v.set(20.0, 0.5);
-    v.setDuration(1.0);
+    try v.set(20.0, 0.5);
+    try v.setDuration(1.0);
 
     // Immediately after retarget, value should still be 5.0
     try expectApproxEqAbs(5.0, v.get(0.5), tolerance);
@@ -334,8 +348,8 @@ test "mid-transition retarget has no discontinuity" {
 
 test "custom easing function" {
     var v = Interp.init(0.0);
-    v.set(10.0, 0.0);
-    v.setDuration(1.0);
+    try v.set(10.0, 0.0);
+    try v.setDuration(1.0);
     v.easing_fn = &easeInQuad;
 
     // easeInQuad(0.5) = 0.25, so value = 0 + 10 * 0.25 = 2.5
@@ -344,8 +358,8 @@ test "custom easing function" {
 
 test "f64 variant works" {
     var v = Interpd.init(0.0);
-    v.set(10.0, 0.0);
-    v.setDuration(1.0);
+    try v.set(10.0, 0.0);
+    try v.setDuration(1.0);
 
     try expectApproxEqAbs(5.0, v.get(0.5), tolerance);
     try expectApproxEqAbs(10.0, v.get(1.0), tolerance);
@@ -353,8 +367,8 @@ test "f64 variant works" {
 
 test "isDone: scalar" {
     var v = Interp.init(0.0);
-    v.set(10.0, 0.0);
-    v.setDuration(1.0);
+    try v.set(10.0, 0.0);
+    try v.setDuration(1.0);
 
     try std.testing.expect(!v.isDone(0.5));
     try std.testing.expect(v.isDone(1.0));
@@ -363,8 +377,8 @@ test "isDone: scalar" {
 
 test "progress: scalar" {
     var v = Interp.init(0.0);
-    v.set(10.0, 0.0);
-    v.setDuration(2.0);
+    try v.set(10.0, 0.0);
+    try v.setDuration(2.0);
 
     try expectApproxEqAbs(@as(f32, 0.0), v.progress(0.0), tolerance);
     try expectApproxEqAbs(@as(f32, 0.5), v.progress(1.0), tolerance);
@@ -377,8 +391,8 @@ test "progress: scalar" {
 
 test "Interp3: linear interpolation" {
     var v = Interp3.init(.{ 0, 0, 0 });
-    v.set(.{ 10, 20, 30 }, 0.0);
-    v.setDuration(1.0);
+    try v.set(.{ 10, 20, 30 }, 0.0);
+    try v.setDuration(1.0);
 
     const mid = v.get(0.5);
     try expectApproxEqAbs(@as(f32, 5.0), mid[0], tolerance);
@@ -393,8 +407,8 @@ test "Interp3: linear interpolation" {
 
 test "Interp3: isDone" {
     var v = Interp3.init(.{ 0, 0, 0 });
-    v.set(.{ 1, 1, 1 }, 0.0);
-    v.setDuration(0.5);
+    try v.set(.{ 1, 1, 1 }, 0.0);
+    try v.setDuration(0.5);
 
     try std.testing.expect(!v.isDone(0.25));
     try std.testing.expect(v.isDone(0.5));
@@ -402,12 +416,12 @@ test "Interp3: isDone" {
 
 test "Interp3: retarget preserves continuity" {
     var v = Interp3.init(.{ 0, 0, 0 });
-    v.set(.{ 10, 10, 10 }, 0.0);
-    v.setDuration(1.0);
+    try v.set(.{ 10, 10, 10 }, 0.0);
+    try v.setDuration(1.0);
 
     // Retarget at t=0.5
-    v.set(.{ 20, 20, 20 }, 0.5);
-    v.setDuration(1.0);
+    try v.set(.{ 20, 20, 20 }, 0.5);
+    try v.setDuration(1.0);
 
     // Should be at (5,5,5) immediately after retarget
     const snap = v.get(0.5);
@@ -422,8 +436,8 @@ test "Interp3: retarget preserves continuity" {
 
 test "Interp2: basic" {
     var v = Interp2.init(.{ 0, 0 });
-    v.set(.{ 4, 8 }, 0.0);
-    v.setDuration(1.0);
+    try v.set(.{ 4, 8 }, 0.0);
+    try v.setDuration(1.0);
 
     const mid = v.get(0.5);
     try expectApproxEqAbs(@as(f32, 2.0), mid[0], tolerance);
@@ -432,8 +446,8 @@ test "Interp2: basic" {
 
 test "Interp4: basic" {
     var v = Interp4.init(.{ 0, 0, 0, 0 });
-    v.set(.{ 1, 2, 3, 4 }, 0.0);
-    v.setDuration(1.0);
+    try v.set(.{ 1, 2, 3, 4 }, 0.0);
+    try v.setDuration(1.0);
 
     const end = v.get(1.0);
     try expectApproxEqAbs(@as(f32, 1.0), end[0], tolerance);
@@ -462,8 +476,8 @@ test "InterpRot3: endpoints are exact" {
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis);
 
     var v = InterpRot3.init(r0);
-    v.set(r1, 0.0);
-    v.setDuration(1.0);
+    try v.set(r1, 0.0);
+    try v.setDuration(1.0);
 
     // t=0: should be r0 (identity)
     const at_start = v.get(0.0);
@@ -485,8 +499,8 @@ test "InterpRot3: midpoint produces valid rotation" {
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis);
 
     var v = InterpRot3.init(r0);
-    v.set(r1, 0.0);
-    v.setDuration(1.0);
+    try v.set(r1, 0.0);
+    try v.setDuration(1.0);
 
     const mid = v.get(0.5);
 
@@ -507,8 +521,8 @@ test "InterpRot3: rotated vector at midpoint" {
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis); // 90° around Y
 
     var v = InterpRot3.init(r0);
-    v.set(r1, 0.0);
-    v.setDuration(1.0);
+    try v.set(r1, 0.0);
+    try v.setDuration(1.0);
 
     // Rotate +X by the midpoint (45° around Y)
     const mid = v.get(0.5);
@@ -531,15 +545,15 @@ test "InterpRot3: retarget preserves continuity" {
     const r2 = Rot3.fromAxisAngle(math.pi, y_axis);
 
     var v = InterpRot3.init(r0);
-    v.set(r1, 0.0);
-    v.setDuration(1.0);
+    try v.set(r1, 0.0);
+    try v.setDuration(1.0);
 
     // Sample at t=0.5 (45° rotation)
     const before = v.get(0.5);
 
     // Retarget to 180° at t=0.5
-    v.set(r2, 0.5);
-    v.setDuration(1.0);
+    try v.set(r2, 0.5);
+    try v.setDuration(1.0);
 
     // Immediately after retarget: should be same rotation as before
     const after = v.get(0.5);
@@ -562,8 +576,8 @@ test "InterpRot3: isDone and progress" {
     const y_axis = Vec3.init(.{ 0, 1, 0 });
 
     var v = InterpRot3.init(Rot3.identity);
-    v.set(Rot3.fromAxisAngle(math.pi, y_axis), 0.0);
-    v.setDuration(2.0);
+    try v.set(Rot3.fromAxisAngle(math.pi, y_axis), 0.0);
+    try v.setDuration(2.0);
 
     try std.testing.expect(!v.isDone(1.0));
     try std.testing.expect(v.isDone(2.0));
@@ -577,8 +591,8 @@ test "InterpRot2: 90 degree rotation" {
     const r1 = Rot2.fromAngle(math.pi / 2.0);
 
     var v = InterpRot2.init(r0);
-    v.set(r1, 0.0);
-    v.setDuration(1.0);
+    try v.set(r1, 0.0);
+    try v.setDuration(1.0);
 
     // At t=1, should match r1
     const at_end = v.get(1.0);
@@ -608,4 +622,23 @@ test "easing boundary values: f(0)=0, f(1)=1" {
         try expectApproxEqAbs(0.0, f(0.0), tolerance);
         try expectApproxEqAbs(1.0, f(1.0), tolerance);
     }
+}
+
+test "f64 timing clamps before start and stays active immediately before the deadline" {
+    var v = Interpd.init(0);
+    try v.set(10, 1);
+    try std.testing.expectEqual(0, v.get(0.5));
+    try std.testing.expect(!v.isDone(2.0 - 0x1p-30));
+    try std.testing.expect(v.get(2.0 - 0x1p-30) < 10);
+    try std.testing.expectEqual(10, v.get(2.0));
+    try std.testing.expectError(error.InvalidDuration, v.setDuration(0));
+    try std.testing.expectEqual(1, v.duration);
+}
+
+test "interpolation rejects mixed versor parity at retargeting" {
+    const V = linalg.Versor2Type(f32);
+    var v = InterpVersor2.init(V.identity);
+    const reflection = V.fromReflection(linalg.VecType(2, f32).init(.{ 1, 0 }));
+    try std.testing.expectError(error.IncompatibleEndpoints, v.set(reflection, 1));
+    try std.testing.expectEqual(V.identity, v.get(2));
 }
