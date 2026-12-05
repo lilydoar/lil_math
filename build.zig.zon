@@ -2,6 +2,7 @@
     .name = .lil_math,
     .version = "0.1.0",
     .fingerprint = 0xb15e2fc176b7347b,
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{},
-    .paths = .{""},
+    .paths = .{"src"},
 }

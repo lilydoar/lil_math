@@ -61,7 +61,7 @@ pub const Dir2 = enum(u1) {
 
     /// The opposite direction.
     pub fn opposite(self: Dir2) Dir2 {
-        return @fromBackingInt(@intCast(@as(u1, @backingInt(self)) +% 1));
+        return @fromBackingInt(@backingInt(self) +% 1);
     }
 };
 
@@ -90,17 +90,17 @@ pub const Dir4 = enum(u2) {
 
     /// The direction facing the opposite way (180° rotation).
     pub fn opposite(self: Dir4) Dir4 {
-        return @fromBackingInt(@intCast(@as(u2, @backingInt(self)) +% 2));
+        return @fromBackingInt(@backingInt(self) +% 2);
     }
 
     /// Rotate 90° clockwise (north → east → south → west).
     pub fn cw(self: Dir4) Dir4 {
-        return @fromBackingInt(@intCast(@as(u2, @backingInt(self)) +% 1));
+        return @fromBackingInt(@backingInt(self) +% 1);
     }
 
     /// Rotate 90° counter-clockwise (north → west → south → east).
     pub fn ccw(self: Dir4) Dir4 {
-        return @fromBackingInt(@intCast(@as(u2, @backingInt(self)) -% 1));
+        return @fromBackingInt(@backingInt(self) -% 1);
     }
 
     /// Relative facing between two Dir4 directions.
@@ -118,23 +118,23 @@ pub const Dir4 = enum(u2) {
 
         /// Reverse the relative direction (cw ↔ ccw, same/opposite unchanged).
         pub fn invert(self: Rel) Rel {
-            return @fromBackingInt(@intCast(@as(u2, 0) -% @backingInt(self)));
+            return @fromBackingInt(@as(u2, 0) -% @backingInt(self));
         }
     };
 
     /// Compute the relative facing from `self` to `other`.
     pub fn rel(self: Dir4, other: Dir4) Rel {
-        return @fromBackingInt(@intCast(@as(u2, @backingInt(other)) -% @backingInt(self)));
+        return @fromBackingInt(@backingInt(other) -% @backingInt(self));
     }
 
     /// Embed into `Dir6` as a horizontal direction (Y=0 plane in 3D).
     pub fn toDir6(self: Dir4) Dir6 {
-        return @fromBackingInt(@intCast(@as(u3, @backingInt(self))));
+        return @fromBackingInt(@as(u3, @backingInt(self)));
     }
 
     /// Embed into `Dir8` as a cardinal direction.
     pub fn toDir8(self: Dir4) Dir8 {
-        return @fromBackingInt(@intCast(@as(u3, @backingInt(self)) << 1));
+        return @fromBackingInt(@as(u3, @backingInt(self)) << 1);
     }
 };
 
@@ -180,17 +180,17 @@ pub const Dir8 = enum(u3) {
 
     /// The direction facing the opposite way (180° rotation).
     pub fn opposite(self: Dir8) Dir8 {
-        return @fromBackingInt(@intCast(@as(u3, @backingInt(self)) +% 4));
+        return @fromBackingInt(@backingInt(self) +% 4);
     }
 
     /// Rotate 45° clockwise.
     pub fn cw(self: Dir8) Dir8 {
-        return @fromBackingInt(@intCast(@as(u3, @backingInt(self)) +% 1));
+        return @fromBackingInt(@backingInt(self) +% 1);
     }
 
     /// Rotate 45° counter-clockwise.
     pub fn ccw(self: Dir8) Dir8 {
-        return @fromBackingInt(@intCast(@as(u3, @backingInt(self)) -% 1));
+        return @fromBackingInt(@backingInt(self) -% 1);
     }
 
     /// Relative facing between two Dir8 directions.
@@ -216,7 +216,7 @@ pub const Dir8 = enum(u3) {
 
         /// Reverse the relative direction.
         pub fn invert(self: Rel) Rel {
-            return @fromBackingInt(@intCast(@as(u3, 0) -% @backingInt(self)));
+            return @fromBackingInt(@as(u3, 0) -% @backingInt(self));
         }
 
         /// True if the relative turn is strictly clockwise (excludes same/opposite).
@@ -234,7 +234,7 @@ pub const Dir8 = enum(u3) {
 
     /// Compute the relative facing from `self` to `other`.
     pub fn rel(self: Dir8, other: Dir8) Rel {
-        return @fromBackingInt(@intCast(@as(u3, @backingInt(other)) -% @backingInt(self)));
+        return @fromBackingInt(@backingInt(other) -% @backingInt(self));
     }
 
     /// True for axis-aligned directions (N, E, S, W).
@@ -251,7 +251,7 @@ pub const Dir8 = enum(u3) {
     pub fn toDir4(self: Dir8) ?Dir4 {
         const v = @backingInt(self);
         if (v & 1 != 0) return null;
-        return @fromBackingInt(@intCast(@as(u2, @intCast(v >> 1))));
+        return @fromBackingInt(@intCast(v >> 1));
     }
 };
 
@@ -335,12 +335,12 @@ pub const Dir6 = enum(u3) {
     pub fn toDir4(self: Dir6) ?Dir4 {
         const v = @backingInt(self);
         if (v >= 4) return null;
-        return @fromBackingInt(@intCast(@as(u2, @intCast(v))));
+        return @fromBackingInt(@intCast(v));
     }
 
     /// Embed into `Dir26` as a face direction.
     pub fn toDir26(self: Dir6) Dir26 {
-        return @fromBackingInt(@intCast(@as(u5, @backingInt(self))));
+        return @fromBackingInt(@as(u5, @backingInt(self)));
     }
 };
 
@@ -454,7 +454,7 @@ pub const Dir26 = enum(u5) {
     pub fn toDir6(self: Dir26) ?Dir6 {
         const v = @backingInt(self);
         if (v >= 6) return null;
-        return @fromBackingInt(@intCast(@as(u3, @intCast(v))));
+        return @fromBackingInt(@intCast(v));
     }
 
     /// Look up a Dir26 from a 3D offset.
@@ -547,23 +547,23 @@ pub const Ori24 = enum(u5) {
     /// All 24 orientations in ascending `rawVal` order.
     pub const all: [24]Ori24 = blk: {
         var a: [24]Ori24 = undefined;
-        for (0..24) |i| a[i] = @as(Ori24, @fromBackingInt(@intCast(i)));
+        for (0..24) |i| a[i] = @fromBackingInt(@intCast(i));
         break :blk a;
     };
 
     /// Which direction the local forward axis (+Z) points in world space.
     pub fn facing(self: Ori24) Dir6 {
-        return @fromBackingInt(@intCast(facing_lut[@backingInt(self)]));
+        return @fromBackingInt(facing_lut[@backingInt(self)]);
     }
 
     /// Which direction the local up axis (+Y) points in world space.
     pub fn up(self: Ori24) Dir6 {
-        return @fromBackingInt(@intCast(up_lut[@backingInt(self)]));
+        return @fromBackingInt(up_lut[@backingInt(self)]);
     }
 
     /// Which direction the local right axis (+X) points in world space.
     pub fn right(self: Ori24) Dir6 {
-        return @fromBackingInt(@intCast(right_lut[@backingInt(self)]));
+        return @fromBackingInt(right_lut[@backingInt(self)]);
     }
 
     /// The spin component: CW rotation (0–3) around the facing axis.
@@ -575,26 +575,26 @@ pub const Ori24 = enum(u5) {
     ///
     /// `a.mul(b).apply(v) == a.apply(b.apply(v))`.
     pub fn mul(self: Ori24, other: Ori24) Ori24 {
-        return @as(Ori24, @fromBackingInt(mul_lut[@backingInt(self)][other.rawVal()]));
+        return @fromBackingInt(mul_lut[@backingInt(self)][other.rawVal()]);
     }
 
     /// The inverse orientation.
     ///
     /// `self.mul(self.inverse()) == identity`.
     pub fn inverse(self: Ori24) Ori24 {
-        return @as(Ori24, @fromBackingInt(inv_lut[@backingInt(self)]));
+        return @fromBackingInt(inv_lut[@backingInt(self)]);
     }
 
     /// Transform a direction by this orientation.
     ///
     /// Maps a local-frame direction to the corresponding world-frame direction.
     pub fn apply(self: Ori24, dir: Dir6) Dir6 {
-        return @fromBackingInt(@intCast(apply_lut[@backingInt(self)][@backingInt(dir)]));
+        return @fromBackingInt(apply_lut[@backingInt(self)][@backingInt(dir)]);
     }
 
     /// Construct from facing direction with canonical up (spin 0).
     pub fn fromFacing(forward: Dir6) Ori24 {
-        return @as(Ori24, @fromBackingInt(@as(u5, @backingInt(forward)) * 4));
+        return @fromBackingInt(@as(u5, @backingInt(forward)) * 4);
     }
 
     /// Construct from facing and up directions.
@@ -603,7 +603,7 @@ pub const Ori24 = enum(u5) {
     pub fn fromAxes(forward: Dir6, up_dir: Dir6) ?Ori24 {
         const val = from_axes_lut[@backingInt(forward)][@backingInt(up_dir)];
         if (val == 0xFF) return null;
-        return @as(Ori24, @fromBackingInt(@intCast(val)));
+        return @fromBackingInt(@intCast(val));
     }
 
     /// Construct from a raw backing integer.
@@ -612,7 +612,7 @@ pub const Ori24 = enum(u5) {
     /// Prefer the typed constructors (`fromFacing`, `fromAxes`) over this.
     pub fn fromRaw(v: u5) ?Ori24 {
         if (v >= 24) return null;
-        return @as(Ori24, @fromBackingInt(v));
+        return @fromBackingInt(v);
     }
 
     /// Returns the raw backing integer (0–23).
