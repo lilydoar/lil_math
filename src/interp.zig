@@ -10,7 +10,7 @@
 //! const math = @import("lil_math");
 //!
 //! test "sample halfway through a transition" {
-//!     var pos = math.Interp3.init(.{ 0, 0, 0 });
+//!     var pos = math.interp.Interp3.init(.{ 0, 0, 0 });
 //!     try pos.setDuration(0.5);
 //!     try pos.set(.{ 10, 0, 0 }, 2.0);
 //!     try std.testing.expectEqual(@as(f32, 5), pos.get(2.25)[0]);
@@ -35,7 +35,7 @@
 
 const std = @import("std");
 const math = std.math;
-const linalg = @import("linalg.zig");
+const linalg = @import("linalg/root.zig");
 const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 
 // ---------------------------------------------------------------------------

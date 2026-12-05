@@ -14,7 +14,7 @@
 //!   `forward()` returns `Vec2i`.
 //!
 //!   **3D (Dir6, Dir26):** +X = east, +Y = up, +Z = north.
-//!   Right-handed, Y-up — consistent with `linalg.zig`.
+//!   Right-handed, Y-up — consistent with `linalg`.
 //!   `forward()` returns `Vec3i`.
 //!
 //! ## Integer layout
@@ -27,9 +27,15 @@
 //!   - Dir26 values 0–5 match Dir6 (face subset).
 
 const std = @import("std");
-const linalg = @import("linalg.zig");
+const linalg = @import("../linalg/root.zig");
 const Vec2i = linalg.VecType(2, i32);
 const Vec3i = linalg.VecType(3, i32);
+
+pub const DirSet2 = std.EnumSet(Dir2);
+pub const DirSet4 = std.EnumSet(Dir4);
+pub const DirSet8 = std.EnumSet(Dir8);
+pub const DirSet6 = std.EnumSet(Dir6);
+pub const DirSet26 = std.EnumSet(Dir26);
 
 // ---------------------------------------------------------------------------
 // Dir4
@@ -1064,7 +1070,6 @@ test "Dir8 rel: a.rel(b).invert() == b.rel(a)" {
 // -- DirSet tests ------------------------------------------------------------
 
 test "DirSet6 insert/contains/remove" {
-    const DirSet6 = std.EnumSet(Dir6);
     var s = DirSet6.empty;
     try testing.expect(!s.contains(.north));
     s.insert(.north);
@@ -1080,7 +1085,6 @@ test "DirSet6 insert/contains/remove" {
 }
 
 test "DirSet6 set algebra" {
-    const DirSet6 = std.EnumSet(Dir6);
     const a = DirSet6.initMany(&.{ .north, .east });
     const b = DirSet6.initMany(&.{ .east, .south });
 
@@ -1109,7 +1113,6 @@ test "DirSet6 set algebra" {
 }
 
 test "DirSet6 complement and full" {
-    const DirSet6 = std.EnumSet(Dir6);
     try testing.expectEqual(@as(usize, 6), DirSet6.full.count());
     try testing.expectEqual(@as(usize, 0), DirSet6.empty.count());
     try testing.expect(DirSet6.full.complement().eql(.empty));
@@ -1117,7 +1120,6 @@ test "DirSet6 complement and full" {
 }
 
 test "DirSet6 subset/superset" {
-    const DirSet6 = std.EnumSet(Dir6);
     const small = DirSet6.initOne(.north);
     const big = DirSet6.initMany(&.{ .north, .east });
     try testing.expect(small.subsetOf(big));
@@ -1127,7 +1129,6 @@ test "DirSet6 subset/superset" {
 }
 
 test "DirSet4 iterator" {
-    const DirSet4 = std.EnumSet(Dir4);
     const s = DirSet4.initMany(&.{ .south, .north, .west });
     var it = s.iterator();
 
@@ -1139,7 +1140,6 @@ test "DirSet4 iterator" {
 }
 
 test "DirSet toggle" {
-    const DirSet6 = std.EnumSet(Dir6);
     var s = DirSet6.initOne(.north);
     s.toggle(.north);
     s.toggle(.east);
