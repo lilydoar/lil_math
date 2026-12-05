@@ -13,7 +13,7 @@ For more specialized use:
 - **`interp`** — animated values with configurable easing.
 - **`halfedge`** — connectivity for manifold meshes.
 
-## Usage
+## Installation
 
 Add to your `build.zig.zon`:
 
@@ -27,6 +27,8 @@ In `build.zig`:
 const lil_math = b.dependency("lil_math", .{});
 exe.root_module.addImport("lil_math", lil_math.module("lil_math"));
 ```
+
+## Usage
 
 Common `f32` vectors, matrices, rotors, transforms, and geometry primitives
 are available directly. Access scalar variants, generic constructors, and
