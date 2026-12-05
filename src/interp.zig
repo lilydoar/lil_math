@@ -1,17 +1,20 @@
 //! Animated value interpolation with pluggable easing.
 //!
-//! The central abstraction is `InterpType(T, blendFn)` — a stateful wrapper
-//! around a value of type `T` that smoothly transitions between a start and
-//! end value over time, applying an optional easing curve.
+//! `InterpType(T, Time, blendFn)` transitions between values of type `T`
+//! using timestamps and durations of type `Time`.
 //!
 //! ## Quick start
 //!
 //! ```zig
-//! var pos = Interp3.init(.{ 0, 0, 0 });
-//! pos.setDuration(0.5);          // transition takes 0.5 s
-//! pos.set(.{ 10, 0, 0 }, now()); // start moving toward (10,0,0)
-//! ...
-//! const current = pos.get(now()); // sample at any point in time
+//! const std = @import("std");
+//! const math = @import("lil_math");
+//!
+//! test "sample halfway through a transition" {
+//!     var pos = math.Interp3.init(.{ 0, 0, 0 });
+//!     pos.setDuration(0.5);
+//!     pos.set(.{ 10, 0, 0 }, 2.0);
+//!     try std.testing.expectEqual(@as(f32, 5), pos.get(2.25)[0]);
+//! }
 //! ```
 //!
 //! ## Pre-defined aliases
@@ -21,13 +24,14 @@
 //! | `Interp` / `Interpd` | f32 / f64 | linear scalar |
 //! | `Interp2..4` / `Interp2d..4d` | @Vector(n, f32/f64) | linear vector |
 //! | `InterpRot2/3` / `InterpRot2d/3d` | Rotor | slerp |
+//! | `InterpVersor2/3` / `InterpVersor2d/3d` | Versor | slerp, same parity |
 //!
 //! Use `InterpType` directly to define interpolation over custom types.
 //!
 //! ## Easing functions
 //!
-//! All easing functions satisfy `f(0) == 0` and `f(1) == 1`.
-//! Assign to `InterpType.easing_fn` after construction to change the curve.
+//! Assign to the interpolator's `easing_fn` field to change the curve. Use
+//! `linear` to pass progress through or `none` to pass 1 to the blend kernel.
 
 const std = @import("std");
 const math = std.math;
@@ -38,30 +42,13 @@ const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 // InterpType — unified interpolation for any type with a blend kernel
 // ---------------------------------------------------------------------------
 
-/// Generic interpolation type parameterized by value type `T` and a blend
-/// function that knows how to interpolate between two `T` values.
+/// Interpolates values of type `T` using the floating-point time type `Time`.
+/// Use the same time unit for timestamps and durations.
 ///
-/// The blend function signature is `fn (T, T, f32) T` — it receives the
-/// start value, end value, and an eased parameter `t` in [0, 1], and returns
-/// the interpolated result.
-///
-/// Different domains require different blend kernels:
-/// - Scalars/vectors: linear interpolation (`a + (b - a) * t`)
-/// - Rotations: spherical linear interpolation (slerp on the unit hypersphere)
-///
-/// Use the `Blend` namespace to obtain kernel functions for common types,
-/// or provide a custom kernel for domain-specific interpolation.
-///
-/// ## Usage
-///
-/// ```
-/// // Via pre-defined aliases:
-/// var pos = Interp3.init(.{ 0, 0, 0 });
-/// var rot = InterpRot3.init(Rot3.identity);
-///
-/// // Via InterpType directly with a custom blend:
-/// const MyInterp = InterpType(MyType, &myBlendFn);
-/// ```
+/// `blendFn` receives the start and end values and the eased progress as `f32`.
+/// For continuous transitions, it should return the start value at progress 0
+/// and reproduce a value when both endpoints are equal. Use `Blend` for
+/// common kernels or pass a custom function such as `InterpType(T, f64, &blend)`.
 pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *const fn (T, T, f32) T) type {
     return struct {
         /// Value at the beginning of the current transition.
@@ -78,14 +65,13 @@ pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *cons
         /// Defaults to 1.0 (one time unit per transition). Set via `setDuration`.
         speed: Time = 1.0,
         /// Easing curve applied to the normalized `t` before blending.
-        /// Must map [0, 1] → [0, 1] with `f(0) == 0` and `f(1) == 1`.
-        /// Defaults to `linear`. Assign any function from this module or a custom one.
+        /// Use a curve with `f(0) == 0` to preserve continuity when retargeting.
+        /// Sampling before the transition starts can pass a negative argument.
         easing_fn: *const fn (f32) f32 = &linear,
 
         const Self = @This();
 
-        /// Returns an interpolator whose `start` and `end` are both `initial_value`,
-        /// so `get` returns `initial_value` at any time until the first `set` call.
+        /// Initializes both endpoints to `initial_value` and sets the start time to zero.
         pub fn init(initial_value: T) Self {
             return .{
                 .start = initial_value,
@@ -96,8 +82,10 @@ pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *cons
 
         /// Samples the interpolated value at `current_time`.
         ///
-        /// Returns `end` once the transition is complete. The easing function is
-        /// applied to the normalized elapsed time before passing it to the blend kernel.
+        /// Returns `end` directly once the duration has elapsed. Before then,
+        /// passes normalized elapsed time through the easing function and sends
+        /// its result to the blend kernel. A time before `start_time` yields
+        /// negative normalized elapsed time.
         pub fn get(self: Self, current_time: Time) T {
             const elapsed = current_time - self.start_time;
             const t: f32 = @floatCast(elapsed * self.speed);
@@ -108,30 +96,28 @@ pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *cons
 
         /// Begins a new transition toward `new_value` starting at `current_time`.
         ///
-        /// The current in-progress value is sampled via `get` and becomes the new
-        /// `start`, ensuring no discontinuity at the transition boundary.
-        /// The speed (duration) from the previous transition is preserved; call
-        /// `setDuration` after `set` to change it.
+        /// Uses the value sampled by `get(current_time)` as the new start.
+        /// The new transition uses the configured duration.
         pub fn set(self: *Self, new_value: T, current_time: Time) void {
             self.start = self.get(current_time);
             self.end = new_value;
             self.start_time = current_time;
         }
 
-        /// Sets the transition duration in time units, updating `speed` accordingly.
-        ///
-        /// Assumes `duration` is positive and non-zero.
+        /// Sets the duration for the current and subsequent transitions.
+        /// Requires a positive duration. The current start time is preserved.
         pub fn setDuration(self: *Self, duration: Time) void {
             self.speed = 1.0 / duration;
         }
 
-        /// Returns true when the interpolation has reached its end value.
+        /// Returns true once the configured duration has elapsed, independently
+        /// of the easing function or sampled value.
         pub fn isDone(self: Self, current_time: Time) bool {
             const t: f32 = @floatCast((current_time - self.start_time) * self.speed);
             return t >= 1.0;
         }
 
-        /// Normalized progress [0, 1]. Clamped — returns 1.0 after completion.
+        /// Returns elapsed time divided by duration, clamped to `[0, 1]` before easing.
         pub fn progress(self: Self, current_time: Time) f32 {
             const t: f32 = @floatCast((current_time - self.start_time) * self.speed);
             return @min(1.0, @max(0.0, t));
@@ -172,9 +158,8 @@ pub const Blend = struct {
         }.f;
     }
 
-    /// Spherical linear interpolation for rotor/quaternion types.
-    /// Delegates to `R.slerp()` which stays on the unit hypersphere,
-    /// takes the shortest arc, and produces constant angular velocity.
+    /// Delegates to `R.slerp` with progress converted to its scalar type.
+    /// For versors, both endpoints must have the same parity.
     pub fn rotation(comptime R: type) *const fn (R, R, f32) R {
         return &struct {
             fn f(a: R, b: R, t: f32) R {
@@ -222,8 +207,8 @@ pub const InterpVersor3d = InterpType(linalg.Versor3Type(f64), f64, Blend.rotati
 // Easing functions
 // ---------------------------------------------------------------------------
 
-/// Instant snap — always returns 1.0, skipping the transition entirely.
-/// Useful as a no-op easing when you want `get` to jump straight to `end`.
+/// Always returns 1, so `get` samples the blend at its endpoint even before
+/// the duration has elapsed.
 pub fn none(_: f32) f32 {
     return 1.0;
 }

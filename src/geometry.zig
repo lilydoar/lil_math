@@ -1,16 +1,14 @@
-//! Geometric primitives: rays, segments, and bounding volumes.
+//! Rays, line segments, axis-aligned bounding boxes, and spheres.
 //!
-//! Provides generic types parameterized by dimension `n` and scalar type.
-//! Most types support both integer and float scalars, with some operations
-//! (e.g. length, closest point) restricted to float types via conditional
-//! compilation.
+//! Each type takes a dimension and a scalar type. Rays, segments, and boxes
+//! can use integer coordinates. Operations with float-specific requirements
+//! document them at the declaration. Spheres require float coordinates.
 
 const std = @import("std");
 const math = std.math;
 const linalg = @import("linalg.zig");
 
-/// A ray in n-dimensional space with an origin and direction.
-/// The direction vector is not normalized by default.
+/// A ray with an origin and a direction of arbitrary length.
 pub fn RayType(comptime n: comptime_int, comptime Scalar: type) type {
     const Vec = linalg.VecType(n, Scalar);
 
@@ -19,22 +17,22 @@ pub fn RayType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Starting point of the ray.
         origin: Vec,
-        /// Direction vector. Not required to be normalized.
+        /// Direction vector. Its length sets the distance traveled per unit of `t`.
         dir: Vec,
 
         pub inline fn init(origin: Vec, dir: Vec) Self {
             return .{ .origin = origin, .dir = dir };
         }
 
-        /// Returns the point at parameter `t` along the ray: origin + t * dir.
+        /// Returns `origin + t * dir`. Negative `t` evaluates behind the origin.
+        /// For a unit direction, `t` is the signed distance from the origin.
         pub inline fn pointAt(self: Self, t: Scalar) Vec {
             return self.origin.add(self.dir.scale(t));
         }
 
-        /// Returns the parametric t at which the ray intersects the axis-aligned
-        /// plane `point[axis] == value`. Returns null if the ray is parallel to
-        /// the plane (|dir[axis]| < floatEps) or if the intersection is behind
-        /// the origin (t < 0).
+        /// Returns the parameter `t` where the ray meets `point[axis] == value`.
+        /// Returns `null` if `abs(dir[axis]) < math.floatEps(Scalar)` or `t < 0`.
+        /// Requires a float scalar type and an axis index in `0..n`.
         pub inline fn intersectAxisPlane(self: Self, comptime axis: comptime_int, value: Scalar) ?Scalar {
             const d = self.dir.v[axis];
             if (@abs(d) < math.floatEps(Scalar)) return null;
@@ -73,7 +71,8 @@ pub fn SegmentType(comptime n: comptime_int, comptime Scalar: type) type {
             return self.a.add(self.b).div(two);
         }
 
-        /// Converts the segment to a ray starting at `a` with direction toward `b`.
+        /// Returns a ray parameterized so `t = 0` corresponds to `a` and `t = 1`
+        /// corresponds to `b`.
         pub inline fn toRay(self: Self) RayType(n, Scalar) {
             return .{ .origin = self.a, .dir = self.b.sub(self.a) };
         }
@@ -93,7 +92,8 @@ pub fn SegmentType(comptime n: comptime_int, comptime Scalar: type) type {
         }.f else @compileError("len() requires a float scalar type");
 
         /// Returns the closest point on the segment to point `p`.
-        /// Clamps the projection to the segment's endpoints.
+        /// Clamps the projection to the segment's endpoints. If the endpoints
+        /// coincide, returns that endpoint for finite inputs.
         /// Only available for float scalar types.
         pub const closestPoint = if (is_float) struct {
             fn f(self: Self, p: Vec) Vec {
@@ -131,12 +131,15 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
         /// Maximum corner of the box (component-wise).
         max: Vec,
 
+        /// Asserts that each component of `min_pt` is at most the corresponding
+        /// component of `max_pt`. Zero extent along an axis is valid.
         pub inline fn init(min_pt: Vec, max_pt: Vec) Self {
             std.debug.assert(@reduce(.And, min_pt.v <= max_pt.v));
             return .{ .min = min_pt, .max = max_pt };
         }
 
-        /// Constructs an AABB from a center point and size vector.
+        /// Constructs an AABB from a center point and full side lengths.
+        /// Requires each component of `s` to be nonnegative.
         /// Only available for float scalar types.
         pub inline fn fromCenterSize(c: Vec, s: Vec) Self {
             const half = if (is_float) s.scale(0.5) else unreachable;
@@ -171,12 +174,12 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
             return @reduce(.And, p.v >= self.min.v) and @reduce(.And, p.v <= self.max.v);
         }
 
-        /// Returns true if `other` is fully contained within this box.
+        /// Returns true if `other` is fully contained, including shared boundaries.
         pub inline fn containsAabb(self: Self, other: Self) bool {
             return @reduce(.And, other.min.v >= self.min.v) and @reduce(.And, other.max.v <= self.max.v);
         }
 
-        /// Returns true if this box overlaps with `other`.
+        /// Returns true if this box overlaps or touches `other`.
         pub inline fn intersects(self: Self, other: Self) bool {
             return @reduce(.And, self.max.v >= other.min.v) and @reduce(.And, self.min.v <= other.max.v);
         }
@@ -191,8 +194,8 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
             return .{ .min = self.min.min(other.min), .max = self.max.max(other.max) };
         }
 
-        /// Returns the closest point on the box's surface (or interior) to `p`.
-        /// Clamps each component of `p` to the box's bounds.
+        /// Returns the closest point in the box to `p`. Returns `p` itself if
+        /// it is inside or on the boundary.
         pub inline fn closestPoint(self: Self, p: Vec) Vec {
             return .{ .v = @min(@max(p.v, self.min.v), self.max.v) };
         }
@@ -209,10 +212,10 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
 
         // TODO: Remove all intersects functions from geometry.zig. Future plan is collision.zig which contains all primitive types collision math fns (not things like broad phase, narrow phase, spatial, etc, just math).
 
-        /// Tests ray intersection using the slab method.
-        /// Returns the entry parameter t (may be negative if origin is inside).
-        /// Returns null on miss.
-        /// Only available for float scalar types.
+        /// Returns the entry parameter `t` along the line defined by `ray`,
+        /// or `null` on a miss. The entry can be negative when the origin is
+        /// inside the box or the box lies entirely behind the origin.
+        /// Requires a nonzero direction and a float scalar type.
         pub const intersectsRay = if (is_float) struct {
             fn f(self: Self, ray: RayType(n, Scalar)) ?Scalar {
                 var tmin: Scalar = -math.inf(Scalar);
@@ -260,6 +263,7 @@ pub fn SphereType(comptime n: comptime_int, comptime Scalar: type) type {
         /// Radius of the sphere. Must be non-negative.
         radius: Scalar,
 
+        /// Asserts that `r` is nonnegative.
         pub inline fn init(c: Vec, r: Scalar) Self {
             std.debug.assert(r >= 0);
             return .{ .center = c, .radius = r };
@@ -270,20 +274,22 @@ pub fn SphereType(comptime n: comptime_int, comptime Scalar: type) type {
             return self.center.sub(p).lenSqr() <= self.radius * self.radius;
         }
 
-        /// Returns true if this sphere overlaps with `other`.
+        /// Returns true if this sphere overlaps or touches `other`.
         pub inline fn intersects(self: Self, other: Self) bool {
             const r = self.radius + other.radius;
             return self.center.sub(other.center).lenSqr() <= r * r;
         }
 
-        /// Returns true if this sphere overlaps with the given AABB.
+        /// Returns true if this sphere overlaps or touches `box`.
         pub inline fn intersectsAabb(self: Self, box: AabbType(n, Scalar)) bool {
             const closest = box.closestPoint(self.center);
             return self.center.sub(closest).lenSqr() <= self.radius * self.radius;
         }
 
-        /// Returns the nearest ray parameter t at which the ray enters the sphere,
-        /// or null on miss. Returns negative t if the origin is inside.
+        /// Returns the entry parameter `t` along the line defined by `ray`,
+        /// or `null` on a miss. The entry can be negative when the origin is
+        /// inside the sphere or the sphere lies entirely behind the origin.
+        /// Requires a nonzero direction.
         pub inline fn intersectsRay(self: Self, ray: RayType(n, Scalar)) ?Scalar {
             const oc = ray.origin.sub(self.center);
             const a = ray.dir.dot(ray.dir);

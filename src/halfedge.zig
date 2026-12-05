@@ -1,34 +1,9 @@
-//! Half-edge mesh: a connectivity data structure for manifold surfaces.
+//! Half-edge connectivity for manifold surfaces.
 //!
-//! Uses the XOR twin trick: half-edge pairs are allocated at consecutive
-//! even/odd indices, so `twin(e) = e ^ 1`. This encodes the twin
-//! relationship in the index bits with zero storage overhead.
-//!
-//! Each half-edge stores:
-//!   - `vertex`: the vertex this half-edge points TO
-//!   - `face`: the face to the LEFT (null for boundary edges)
-//!   - `next`: the next half-edge around the same face (CCW winding)
-//!
-//! Each vertex stores one outgoing half-edge index (for traversal).
-//! Each face stores one half-edge index on its boundary (for traversal).
-//!
-//! Winding convention: faces wind counter-clockwise. For a triangle
-//! ABC, the half-edges run A→B→C→A around the face. The twin of
-//! each half-edge borders the adjacent face (or the boundary).
-//!
-//! Boundary edges: half-edges with `face == null` are boundary edges.
-//! After `finalize()`, boundary half-edges form closed loops around
-//! holes in the mesh, with their `next` pointers chained together.
-//!
-//! Construction uses a separate `Builder`:
-//!   1. Create a builder with `Builder.init()`
-//!   2. Add vertices with `addVertex()`
-//!   3. Add faces with `addFace()` (vertices in CCW order)
-//!   4. Call `finalize()` to produce a `HalfEdgeMesh`
-//!
-//! The builder owns temporary construction state (edge lookup map)
-//! that is freed on finalize. The resulting mesh carries only the
-//! final topology arrays.
+//! Add vertices and counter-clockwise faces to a `HalfEdgeMesh.Builder`, then
+//! call `finalize` to produce the mesh. Adjacent faces traverse their shared
+//! edge in opposite directions. The half-edges without a face form closed
+//! loops along the mesh boundary.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -40,19 +15,15 @@ pub const VertexId = struct { idx: u32 };
 /// Typed index into the face array.
 pub const FaceId = struct { idx: u32 };
 
-/// A directed half-edge in the mesh.
-/// Half-edges are paired: each edge has two half-edges (twins) pointing
-/// in opposite directions. The twin relationship is encoded via the XOR
-/// trick: `twin(e) = e ^ 1`.
+/// One direction of an edge. Its twin points in the opposite direction.
 pub const HalfEdge = struct {
-    /// Vertex this half-edge points TO.
-    /// Null only transiently during construction; always set in a finalised mesh.
+    /// Target vertex. Set for every half-edge in a finalized mesh.
     vertex: ?VertexId,
     /// Face to the left of this half-edge. Null for boundary edges.
     face: ?FaceId,
     /// Next half-edge around the same face in CCW order.
     /// For boundary edges, links to the next boundary half-edge.
-    /// Null only transiently during construction; always set in a finalised mesh.
+    /// Set for every half-edge in a finalized mesh.
     next: ?HalfEdgeId,
 };
 
@@ -60,8 +31,7 @@ pub const HalfEdge = struct {
 /// Stores one outgoing half-edge for topology traversal.
 pub const Vertex = struct {
     /// One outgoing half-edge from this vertex.
-    /// For boundary vertices, points to a boundary half-edge.
-    /// Null only transiently during construction; always set in a finalised mesh.
+    /// Points to a boundary half-edge for boundary vertices. Null for isolated vertices.
     edge: ?HalfEdgeId,
 };
 
@@ -72,16 +42,15 @@ pub const Face = struct {
     edge: HalfEdgeId,
 };
 
-/// Immutable half-edge mesh topology.
-/// Produced by `Builder.finalize()`. The mesh owns its topology arrays
-/// and must be freed with `deinit()`.
+/// Immutable half-edge mesh topology. IDs index the arrays of this mesh.
+/// The mesh owns its arrays. Keep it alive while iterating and use the
+/// allocator passed to `Builder.finalize` when calling `deinit`.
 pub const HalfEdgeMesh = struct {
     half_edges: []const HalfEdge,
     vertices: []const Vertex,
     faces: []const Face,
 
-    /// Frees all topology arrays.
-    /// The mesh becomes invalid after this call.
+    /// Frees the topology arrays and invalidates all iterators into the mesh.
     pub fn deinit(self: *HalfEdgeMesh, allocator: Allocator) void {
         allocator.free(self.half_edges);
         allocator.free(self.vertices);
@@ -91,8 +60,7 @@ pub const HalfEdgeMesh = struct {
 
     // ── Queries ──────────────────────────────────────────────────────
 
-    /// Returns the twin of a half-edge (XOR trick: `e ^ 1`).
-    /// The twin points in the opposite direction and borders the adjacent face.
+    /// Returns the twin of a half-edge. Twins occupy consecutive even/odd indices.
     pub inline fn twin(e: HalfEdgeId) HalfEdgeId {
         return .{ .idx = e.idx ^ 1 };
     }
@@ -135,7 +103,7 @@ pub const HalfEdgeMesh = struct {
 
     /// Returns the Euler characteristic: V - E + F.
     /// For a closed genus-0 mesh (sphere topology), this is 2.
-    /// For a mesh with one boundary loop, this is 1.
+    /// For a mesh with disk topology, this is 1.
     pub fn eulerCharacteristic(self: *const HalfEdgeMesh) i32 {
         const v: i32 = @intCast(self.vertices.len);
         const e: i32 = @intCast(self.half_edges.len / 2);
@@ -192,7 +160,7 @@ pub const HalfEdgeMesh = struct {
 
     /// Iterator for outgoing half-edges around a vertex.
     /// Visits spokes in CW order (opposite of face winding).
-    /// For boundary vertices, visits from one boundary edge CW to the other.
+    /// At a boundary vertex, starts with the outgoing boundary half-edge.
     pub const VertexEdgeIter = struct {
         mesh: *const HalfEdgeMesh,
         start: HalfEdgeId,
@@ -212,6 +180,7 @@ pub const HalfEdgeMesh = struct {
     };
 
     /// Returns an iterator over outgoing half-edges from `vert`.
+    /// Requires `vert` to have an incident edge.
     pub fn vertexEdges(self: *const HalfEdgeMesh, vert: VertexId) VertexEdgeIter {
         const start = self.vertices[vert.idx].edge.?;
         return .{
@@ -223,6 +192,7 @@ pub const HalfEdgeMesh = struct {
     }
 
     /// Returns the number of edges incident to `vert` (vertex valence).
+    /// Requires `vert` to have an incident edge.
     pub fn vertexValence(self: *const HalfEdgeMesh, vert: VertexId) u32 {
         var iter = self.vertexEdges(vert);
         var count: u32 = 0;
@@ -231,7 +201,7 @@ pub const HalfEdgeMesh = struct {
     }
 
     /// Returns true if `vert` is on the mesh boundary.
-    /// A vertex is on the boundary if its stored half-edge has no face.
+    /// Requires `vert` to have an incident edge.
     pub fn isVertexBoundary(self: *const HalfEdgeMesh, vert: VertexId) bool {
         const edge = self.vertices[vert.idx].edge.?;
         return self.half_edges[edge.idx].face == null;
@@ -240,9 +210,7 @@ pub const HalfEdgeMesh = struct {
     // ── Builder ──────────────────────────────────────────────────────
 
     /// Mutable builder for constructing a `HalfEdgeMesh`.
-    /// Owns temporary construction state (edge lookup map) that is freed
-    /// on `finalize()`. After finalization, the builder is poisoned and
-    /// cannot be reused.
+    /// Use the same allocator for all operations on the builder.
     pub const Builder = struct {
         half_edges: std.ArrayListUnmanaged(HalfEdge),
         vertices: std.ArrayListUnmanaged(Vertex),
@@ -278,11 +246,11 @@ pub const HalfEdgeMesh = struct {
             return id;
         }
 
-        /// Adds a face from vertices given in CCW winding order.
-        /// Each vertex pair gets a half-edge pair allocated (or reuses an
-        /// existing pair if the reverse edge was already created by an
-        /// adjacent face).
+        /// Adds a face from vertices of this builder given in CCW winding order.
+        /// Requires a manifold result with consistent winding across shared edges.
         /// Asserts that `verts` has at least 3 vertices.
+        /// On allocation failure, the builder may contain partially added
+        /// topology. Discard it with `deinit`.
         pub fn addFace(self: *Builder, allocator: Allocator, verts: []const VertexId) Allocator.Error!FaceId {
             std.debug.assert(verts.len >= 3);
 
@@ -319,9 +287,10 @@ pub const HalfEdgeMesh = struct {
             return face_id;
         }
 
-        /// Finalizes the mesh: links boundary loops, fixes vertex pointers,
-        /// frees construction state, and returns an immutable `HalfEdgeMesh`.
-        /// The builder is poisoned after this call and cannot be reused.
+        /// Closes the boundary loops and transfers the topology arrays to the returned mesh.
+        /// On allocation failure, the builder may have been partially consumed.
+        /// Call `deinit` to free its remaining storage. Arrays transferred before
+        /// the failure may leak.
         pub fn finalize(self: *Builder, allocator: Allocator) Allocator.Error!HalfEdgeMesh {
             // Link boundary half-edges into closed loops.
             for (self.half_edges.items, 0..) |*he, i| {
@@ -350,13 +319,10 @@ pub const HalfEdgeMesh = struct {
                 self.vertices.items[origin.idx].edge = boundary_he;
             }
 
-            // Free lookup — no longer needed.
             self.edge_lookup.deinit(allocator);
             self.edge_lookup = .empty;
 
-            // Transfer ownership of the arrays to the mesh.
-            // toOwnedSlice() shrinks the backing allocation to exactly
-            // items.len so that deinit's allocator.free() sees a matching size.
+            // The mesh frees slices by length, so discard spare list capacity.
             const mesh = HalfEdgeMesh{
                 .half_edges = try self.half_edges.toOwnedSlice(allocator),
                 .vertices = try self.vertices.toOwnedSlice(allocator),

@@ -1,7 +1,8 @@
 //! Discrete direction enums for grid-based spatial reasoning.
 //!
-//! Four types form a family, named by direction count:
+//! Direction types are named by direction count:
 //!
+//!   - `Dir2`  — 2 directions on a line (+X/−X)
 //!   - `Dir4`  — 4 cardinal directions on a 2D grid (N/E/S/W)
 //!   - `Dir8`  — 8 compass directions on a 2D grid (cardinals + diagonals)
 //!   - `Dir6`  — 6 face directions on a 3D grid (N/E/S/W/Up/Down)
@@ -486,11 +487,10 @@ pub const Dir26 = enum(u5) {
 // DirSetType
 // ---------------------------------------------------------------------------
 
-/// Generic set type for direction enums, backed by a bitmask with one bit
-/// per variant. Set operations (union, intersect, complement) are single
-/// bitwise ops. Iteration yields directions in enum order via `@ctz`.
+/// A set of directions backed by a bitmask. Set operations return a new value.
 ///
-/// Requires a contiguous enum with values `0..N-1`.
+/// Requires enum fields with consecutive backing values starting at 0, in
+/// declaration order.
 pub fn DirSetType(comptime Dir: type) type {
     const info = @typeInfo(Dir).@"enum";
     const n = info.field_names.len;
@@ -525,17 +525,17 @@ pub fn DirSetType(comptime Dir: type) type {
             return self.bits & of(dir).bits != 0;
         }
 
-        /// Add `dir` to the set.
+        /// Returns a set that includes `dir`.
         pub fn insert(self: Self, dir: Dir) Self {
             return .{ .bits = self.bits | of(dir).bits };
         }
 
-        /// Remove `dir` from the set.
+        /// Returns a set with `dir` removed.
         pub fn remove(self: Self, dir: Dir) Self {
             return .{ .bits = self.bits & ~of(dir).bits };
         }
 
-        /// Toggle the presence of `dir` (add if absent, remove if present).
+        /// Returns a set with the membership of `dir` reversed.
         pub fn toggle(self: Self, dir: Dir) Self {
             return .{ .bits = self.bits ^ of(dir).bits };
         }
@@ -590,7 +590,7 @@ pub fn DirSetType(comptime Dir: type) type {
             return self.bits == other.bits;
         }
 
-        /// Iterate over set directions in enum order.
+        /// Returns an iterator over a copy of this set in enum order.
         pub fn iterator(self: Self) Iterator {
             return .{ .bits = self.bits };
         }
@@ -640,7 +640,7 @@ pub const Ori24 = struct {
     /// The identity orientation (no rotation).
     pub const identity: Ori24 = .{ ._val = 0 };
 
-    /// All 24 orientations in enum order.
+    /// All 24 orientations in ascending `rawVal` order.
     pub const all: [24]Ori24 = blk: {
         var a: [24]Ori24 = undefined;
         for (0..24) |i| a[i] = .{ ._val = @intCast(i) };

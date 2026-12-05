@@ -1,27 +1,26 @@
-//! Public API surface for lil_math.
+//! Math types for games and simulations.
 //!
-//! Re-exports all math types under a single namespace so callers can write:
-//!
-//! ```zig
-//! const math = @import("lil_math");
-//! const v: math.Vec3 = ...;
-//! const r: math.Rot3 = ...;
-//! ```
+//! Import `lil_math` to use the common aliases and generic type constructors.
+//! The floating-point aliases use `f32` by default. A `d` suffix selects `f64`.
 //!
 //! ## Type families
 //!
-//! - **Vectors** — `Vec2/3/4` (f32), `Vec2d/3d/4d` (f64), `Vec2i/3i/4i` (i32), `Vec2u/3u/4u` (u32)
-//! - **Matrices** — `Mat2/3/4` (f32), `Mat2d/3d/4d` (f64)
-//! - **Rotors** — `Rot2/3` (f32), `Rot2d/3d` (f64); geometric-algebra representation of rotations
-//! - **Versors** — `Versor2/3` (f32), `Versor2d/3d` (f64); Pin group (rotations + reflections)
-//! - **Mirrors** — `Mirror2/3` (f32), `Mirror2d/3d` (f64); affine reflection across a plane/line
-//! - **Geometry** — rays, segments, AABBs, circles/spheres
-//! - **Directions** — discrete compass/grid direction enums and bitmask sets
-//! - **Interpolation** — `Interp*` animated value types with pluggable easing
-//! - **Transforms** — `Transform` (TRS decomposition → Mat4)
-//! - **Fixed-point** — `FixedPoint(I, F)`, plus common aliases (`Q16_16`, etc.)
-//! - **Grid coordinates** — `GridCoord(n, Scalar)` comptime-generic N-dimensional grid coordinate
-//! - **Generic constructors** — `VecType`, `MatType`, `Rotor2Type`, `Rotor3Type`, `Versor2Type`, `Versor3Type`, `MirrorType`, `InterpType`
+//! - **Vectors and matrices** — `Vec2`, `Vec3`, `Vec4`, `Mat2`, `Mat3`, and `Mat4`.
+//!   Vector aliases ending in `i` or `u` use `i32` or `u32`, respectively.
+//!   Use `VecType` or `MatType` to specify the dimension and scalar type.
+//! - **Rotations and reflections** — `Rot2` and `Rot3` represent rotations.
+//!   `Versor2` and `Versor3` also represent reflections. `Mirror2` and `Mirror3`
+//!   reflect across a line or plane with an optional offset. Use `Mirror2Type`
+//!   or `Mirror3Type` to specify the scalar type.
+//! - **Transforms** — `Transform` converts translation, rotation, and scale to `Mat4`.
+//! - **Geometry** — `Ray2`, `Ray3`, `Segment2`, `Segment3`, `Aabb2`, `Aabb3`,
+//!   `Circle`, and `Sphere`.
+//! - **Grid directions and orientations** — `Dir2`, `Dir4`, `Dir8`, `Dir6`, and
+//!   `Dir26`, with corresponding `DirSet` types. `Ori24` represents the 24
+//!   rotations of a cube.
+//! - **Interpolation** — `Interp` and its vector, rotor, and versor variants.
+//!   The `interp` namespace provides easing functions.
+//! - **Mesh topology** — `HalfEdgeMesh` and its half-edge, vertex, and face IDs.
 
 const linalg = @import("linalg.zig");
 const direction = @import("dir.zig");

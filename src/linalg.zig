@@ -1,4 +1,4 @@
-//! Linear algebra primitives: vectors, matrices, and rotors.
+//! Vectors, matrices, rotations, reflections, and transforms.
 //!
 //! Conventions:
 //!   - Right-handed coordinate system
@@ -69,8 +69,9 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             return .{ .v = -a.v };
         }
 
-        /// For float scalars: returns true if all components differ by at most `e`.
-        /// For integer scalars: exact equality (no `e` parameter).
+        /// For float scalars, compares each absolute component difference to `e`.
+        /// NaN differences fail the comparison, including subtraction of equal infinities.
+        /// For integer scalars, takes two arguments and compares components exactly.
         pub const eql = if (is_float) struct {
             pub fn f(a: Self, b: Self, e: Scalar) bool {
                 const eps: @Vector(n, Scalar) = @splat(e);
@@ -134,7 +135,7 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             return @reduce(.Add, a.v * b.v);
         }
 
-        /// Returns the squared Euclidean length. Prefer over `length` when
+        /// Returns the squared Euclidean length. Prefer over `len` when
         /// only comparing magnitudes.
         pub inline fn lenSqr(a: Self) Scalar {
             return @reduce(.Add, a.v * a.v);
@@ -169,9 +170,9 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             }
         }.f else @compileError("normalize() requires a float scalar type");
 
-        /// Linearly interpolates from `a` to `b` at parameter `t`.
-        /// `t = 0` returns `a`, `t = 1` returns `b`; values outside `[0, 1]`
-        /// extrapolate.
+        /// Linearly interpolates from `a` to `b` as `t` goes from 0 to 1.
+        /// Values outside `[0, 1]` extrapolate. Floating-point rounding can
+        /// change the result at `t = 1`.
         /// Only available for float scalar types.
         pub const lerp = if (is_float) struct {
             fn f(a: Self, b: Self, t: Scalar) Self {
@@ -199,7 +200,9 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             }
         }.f else @compileError("perp() is only defined for 2D vectors");
 
-        /// Returns the angle of the vector in radians, in the range `(-π, π]`.
+        /// Returns the angle from +X in radians using `atan2(y, x)`.
+        /// The range is `[-π, π]`. On the negative X axis, signed zero in `y`
+        /// selects `-π` or `π`.
         /// Only available for 2D float vectors.
         pub const angle = if (n == 2 and is_float) struct {
             fn f(a: Self) Scalar {
@@ -642,22 +645,24 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Constructs a right-handed view matrix.
         ///
-        /// In the resulting view space the camera looks along -Z, `up` maps to +Y,
-        /// and `eye` maps to the origin.
+        /// Maps `eye` to the origin and the viewing direction to -Z. The
+        /// projection of `up` onto the plane perpendicular to the viewing
+        /// direction determines +Y.
         ///
-        /// Returns `null` if `eye == target` or if `up` is parallel to the forward
-        /// direction (degenerate configuration). The caller must handle this case.
+        /// Returns `null` when the squared length of `target - eye` or of the
+        /// cross product of the unit viewing direction and `up` falls below
+        /// `math.floatEps(Scalar)`.
         /// Only available for 4×4 float matrices.
         pub const lookAt = if (n == 4 and is_float) struct {
             fn f(eye: VecType(3, Scalar), target: VecType(3, Scalar), up: VecType(3, Scalar)) ?Self {
                 const cam_fwd_unnorm = target.sub(eye);
                 const fwd_len_sq = cam_fwd_unnorm.dot(cam_fwd_unnorm);
-                if (fwd_len_sq < math.floatEps(Scalar)) return null; // eye == target
+                if (fwd_len_sq < math.floatEps(Scalar)) return null;
                 const cam_fwd = cam_fwd_unnorm.scale(1.0 / @sqrt(fwd_len_sq));
 
                 const cam_right_unnorm = cam_fwd.cross(up);
                 const right_len_sq = cam_right_unnorm.dot(cam_right_unnorm);
-                if (right_len_sq < math.floatEps(Scalar)) return null; // up parallel to forward
+                if (right_len_sq < math.floatEps(Scalar)) return null;
                 const cam_right = cam_right_unnorm.scale(1.0 / @sqrt(right_len_sq));
 
                 const cam_up = cam_right.cross(cam_fwd);
@@ -719,8 +724,8 @@ pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Extracts the upper-left 3×3 submatrix from a 4×4 matrix.
         ///
-        /// Useful for stripping the translation column from a model/view matrix
-        /// when transforming direction vectors or normals.
+        /// Drops translation from an affine matrix. To transform surface normals
+        /// with nonuniform scale or shear, use the inverse transpose of this submatrix.
         /// Only available for 3×3 float matrices.
         pub const fromMat4 = if (n == 3 and is_float) struct {
             fn f(m4: MatType(4, Scalar)) Self {
@@ -1757,10 +1762,12 @@ pub fn Mirror2Type(comptime Scalar: type) type {
         pub const acrossY = Self{ .normal = Vec2S.init(.{ 1, 0 }) };
         pub const acrossX = Self{ .normal = Vec2S.init(.{ 0, 1 }) };
 
+        /// Constructs a mirror through the origin. Requires a unit normal.
         pub fn fromNormal(normal: Vec2S) Self {
             return .{ .normal = normal };
         }
 
+        /// Constructs a mirror through `origin`. Requires a unit normal.
         pub fn fromPlane(normal: Vec2S, origin: Vec2S) Self {
             return .{ .normal = normal, .origin = origin };
         }
@@ -1803,10 +1810,12 @@ pub fn Mirror3Type(comptime Scalar: type) type {
         pub const acrossXZ = Self{ .normal = Vec3S.init(.{ 0, 1, 0 }) };
         pub const acrossXY = Self{ .normal = Vec3S.init(.{ 0, 0, 1 }) };
 
+        /// Constructs a mirror through the origin. Requires a unit normal.
         pub fn fromNormal(normal: Vec3S) Self {
             return .{ .normal = normal };
         }
 
+        /// Constructs a mirror through `origin`. Requires a unit normal.
         pub fn fromPlane(normal: Vec3S, origin: Vec3S) Self {
             return .{ .normal = normal, .origin = origin };
         }
