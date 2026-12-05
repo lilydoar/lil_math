@@ -10,7 +10,7 @@
 //! const math = @import("lil_math");
 //!
 //! test "sample halfway through a transition" {
-//!     var pos = math.interp.Interp3.init(.{ 0, 0, 0 });
+//!     var pos = math.interp.Interp3.init(0, 0, 0);
 //!     try pos.setDuration(0.5);
 //!     try pos.set(.{ 10, 0, 0 }, 2.0);
 //!     try std.testing.expectEqual(@as(f32, 5), pos.get(2.25)[0]);
@@ -26,12 +26,14 @@
 //! | `InterpRot2/3` / `InterpRot2d/3d` | Rotor | slerp |
 //! | `InterpVersor2/3` / `InterpVersor2d/3d` | Versor | slerp, same parity |
 //!
-//! Use `InterpType` directly to define interpolation over custom types.
+//! Built-in vector interpolators take components in `init` and an existing
+//! SIMD vector in `fromValue`. Generic `InterpType` takes one value in `init`.
 //!
 //! ## Easing functions
 //!
 //! Assign to the interpolator's `easing_fn` field to change the curve. Use
-//! `linear` to pass progress through or `none` to pass 1 to the blend kernel.
+//! `linear` to pass progress through or `none` to return the exact target
+//! from the start time.
 
 const std = @import("std");
 const math = std.math;
@@ -50,7 +52,7 @@ const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 /// and reproduce a value when both endpoints are equal. Use `Blend` for
 /// common kernels or pass a custom function such as `InterpType(T, f64, &blend)`.
 pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *const fn (T, T, f32) T) type {
-    return Interpolator(T, Time, blendFn, null);
+    return Interpolator(T, Time, blendFn, null, false);
 }
 
 fn Interpolator(
@@ -58,6 +60,7 @@ fn Interpolator(
     comptime Time: type,
     comptime blendFn: *const fn (T, T, f32) T,
     comptime compatible: ?*const fn (T, T) bool,
+    comptime component_init: bool,
 ) type {
     if (@typeInfo(Time) != .float) @compileError("interpolation requires a float time type");
     return struct {
@@ -78,8 +81,30 @@ fn Interpolator(
 
         const Self = @This();
 
+        const Component = if (component_init) @typeInfo(T).vector.child else void;
+
+        /// Initializes from components for the built-in vector types, or from one value otherwise.
+        pub const init = if (component_init) switch (@typeInfo(T).vector.len) {
+            2 => init2,
+            3 => init3,
+            4 => init4,
+            else => unreachable,
+        } else fromValue;
+
+        fn init2(x: Component, y: Component) Self {
+            return fromValue(.{ x, y });
+        }
+
+        fn init3(x: Component, y: Component, z: Component) Self {
+            return fromValue(.{ x, y, z });
+        }
+
+        fn init4(x: Component, y: Component, z: Component, w: Component) Self {
+            return fromValue(.{ x, y, z, w });
+        }
+
         /// Initializes both endpoints to `initial_value` and sets the start time to zero.
-        pub fn init(initial_value: T) Self {
+        pub fn fromValue(initial_value: T) Self {
             return .{
                 .start = initial_value,
                 .end = initial_value,
@@ -182,15 +207,19 @@ pub const Blend = struct {
 pub const Interp = InterpType(f32, f32, Blend.scalar(f32));
 pub const Interpd = InterpType(f64, f64, Blend.scalar(f64));
 
+fn VectorInterpolator(comptime n: usize, comptime Scalar: type) type {
+    return Interpolator(@Vector(n, Scalar), Scalar, Blend.vector(n, Scalar), null, true);
+}
+
 // Vector (f32)
-pub const Interp2 = InterpType(@Vector(2, f32), f32, Blend.vector(2, f32));
-pub const Interp3 = InterpType(@Vector(3, f32), f32, Blend.vector(3, f32));
-pub const Interp4 = InterpType(@Vector(4, f32), f32, Blend.vector(4, f32));
+pub const Interp2 = VectorInterpolator(2, f32);
+pub const Interp3 = VectorInterpolator(3, f32);
+pub const Interp4 = VectorInterpolator(4, f32);
 
 // Vector (f64)
-pub const Interp2d = InterpType(@Vector(2, f64), f64, Blend.vector(2, f64));
-pub const Interp3d = InterpType(@Vector(3, f64), f64, Blend.vector(3, f64));
-pub const Interp4d = InterpType(@Vector(4, f64), f64, Blend.vector(4, f64));
+pub const Interp2d = VectorInterpolator(2, f64);
+pub const Interp3d = VectorInterpolator(3, f64);
+pub const Interp4d = VectorInterpolator(4, f64);
 
 // Rotation (f32)
 pub const InterpRot2 = InterpType(linalg.Rotor2Type(f32), f32, Blend.rotation(linalg.Rotor2Type(f32)));
@@ -207,7 +236,7 @@ fn VersorInterpolator(comptime V: type, comptime Time: type) type {
             return a.parity == b.parity;
         }
     };
-    return Interpolator(V, Time, Blend.rotation(V), &Check.sameParity);
+    return Interpolator(V, Time, Blend.rotation(V), &Check.sameParity, false);
 }
 
 pub const InterpVersor2 = VersorInterpolator(linalg.Versor2Type(f32), f32);
@@ -390,7 +419,7 @@ test "progress: scalar" {
 // -- Vector tests --
 
 test "Interp3: linear interpolation" {
-    var v = Interp3.init(.{ 0, 0, 0 });
+    var v = Interp3.init(0, 0, 0);
     try v.set(.{ 10, 20, 30 }, 0.0);
     try v.setDuration(1.0);
 
@@ -406,7 +435,7 @@ test "Interp3: linear interpolation" {
 }
 
 test "Interp3: isDone" {
-    var v = Interp3.init(.{ 0, 0, 0 });
+    var v = Interp3.init(0, 0, 0);
     try v.set(.{ 1, 1, 1 }, 0.0);
     try v.setDuration(0.5);
 
@@ -415,7 +444,7 @@ test "Interp3: isDone" {
 }
 
 test "Interp3: retarget preserves continuity" {
-    var v = Interp3.init(.{ 0, 0, 0 });
+    var v = Interp3.init(0, 0, 0);
     try v.set(.{ 10, 10, 10 }, 0.0);
     try v.setDuration(1.0);
 
@@ -435,7 +464,7 @@ test "Interp3: retarget preserves continuity" {
 }
 
 test "Interp2: basic" {
-    var v = Interp2.init(.{ 0, 0 });
+    var v = Interp2.init(0, 0);
     try v.set(.{ 4, 8 }, 0.0);
     try v.setDuration(1.0);
 
@@ -445,7 +474,7 @@ test "Interp2: basic" {
 }
 
 test "Interp4: basic" {
-    var v = Interp4.init(.{ 0, 0, 0, 0 });
+    var v = Interp4.init(0, 0, 0, 0);
     try v.set(.{ 1, 2, 3, 4 }, 0.0);
     try v.setDuration(1.0);
 
@@ -471,7 +500,7 @@ test "InterpRot3: init returns identity at any time" {
 test "InterpRot3: endpoints are exact" {
     const Rot3 = linalg.Rotor3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
-    const y_axis = Vec3.init(.{ 0, 1, 0 });
+    const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis);
 
@@ -494,7 +523,7 @@ test "InterpRot3: endpoints are exact" {
 test "InterpRot3: midpoint produces valid rotation" {
     const Rot3 = linalg.Rotor3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
-    const y_axis = Vec3.init(.{ 0, 1, 0 });
+    const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis);
 
@@ -516,7 +545,7 @@ test "InterpRot3: midpoint produces valid rotation" {
 test "InterpRot3: rotated vector at midpoint" {
     const Rot3 = linalg.Rotor3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
-    const y_axis = Vec3.init(.{ 0, 1, 0 });
+    const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis); // 90° around Y
 
@@ -526,7 +555,7 @@ test "InterpRot3: rotated vector at midpoint" {
 
     // Rotate +X by the midpoint (45° around Y)
     const mid = v.get(0.5);
-    const x_axis = Vec3.init(.{ 1, 0, 0 });
+    const x_axis = Vec3.init(1, 0, 0);
     const rotated = mid.rotate(x_axis);
 
     // 45° rotation of +X around Y → (cos45°, 0, -sin45°) ≈ (0.707, 0, -0.707)
@@ -539,7 +568,7 @@ test "InterpRot3: rotated vector at midpoint" {
 test "InterpRot3: retarget preserves continuity" {
     const Rot3 = linalg.Rotor3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
-    const y_axis = Vec3.init(.{ 0, 1, 0 });
+    const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
     const r1 = Rot3.fromAxisAngle(math.pi / 2.0, y_axis);
     const r2 = Rot3.fromAxisAngle(math.pi, y_axis);
@@ -573,7 +602,7 @@ test "InterpRot3: retarget preserves continuity" {
 test "InterpRot3: isDone and progress" {
     const Rot3 = linalg.Rotor3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
-    const y_axis = Vec3.init(.{ 0, 1, 0 });
+    const y_axis = Vec3.init(0, 1, 0);
 
     var v = InterpRot3.init(Rot3.identity);
     try v.set(Rot3.fromAxisAngle(math.pi, y_axis), 0.0);
@@ -638,7 +667,18 @@ test "f64 timing clamps before start and stays active immediately before the dea
 test "interpolation rejects mixed versor parity at retargeting" {
     const V = linalg.Versor2Type(f32);
     var v = InterpVersor2.init(V.identity);
-    const reflection = V.fromReflection(linalg.VecType(2, f32).init(.{ 1, 0 }));
+    const reflection = V.fromReflection(linalg.VecType(2, f32).init(1, 0));
     try std.testing.expectError(error.IncompatibleEndpoints, v.set(reflection, 1));
     try std.testing.expectEqual(V.identity, v.get(2));
+}
+
+test "built-in vector constructors preserve existing values" {
+    const value: @Vector(3, f64) = .{ 1.25, -2, 3 };
+    const a = Interp3d.init(value[0], value[1], value[2]);
+    const b = Interp3d.fromValue(value);
+    try std.testing.expectEqual(a.get(0), b.get(0));
+    try std.testing.expectEqual(value, b.get(0));
+
+    const Generic = InterpType(@Vector(3, f64), f64, Blend.vector(3, f64));
+    try std.testing.expectEqual(value, Generic.init(value).get(0));
 }

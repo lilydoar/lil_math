@@ -77,38 +77,38 @@ const test_eps: f32 = @sqrt(math.floatEps(f32));
 
 test "Segment: length and midpoint" {
     const seg = Segment3.init(
-        Vec3.init(.{ 0, 0, 0 }),
-        Vec3.init(.{ 3, 4, 0 }),
+        Vec3.init(0, 0, 0),
+        Vec3.init(3, 4, 0),
     );
     try std.testing.expectEqual(@as(f32, 25), seg.lenSqr());
     try std.testing.expectEqual(@as(f32, 5), seg.len());
-    try std.testing.expect(seg.midpoint().approxEqAbs(Vec3.init(.{ 1.5, 2, 0 }), test_eps));
+    try std.testing.expect(seg.midpoint().approxEqAbs(Vec3.init(1.5, 2, 0), test_eps));
 }
 
 test "Segment: dir and toRay" {
     const seg = Segment2.init(
-        Vec2.init(.{ 1, 1 }),
-        Vec2.init(.{ 4, 5 }),
+        Vec2.init(1, 1),
+        Vec2.init(4, 5),
     );
-    try std.testing.expect(seg.dir().approxEqAbs(Vec2.init(.{ 3, 4 }), test_eps));
+    try std.testing.expect(seg.dir().approxEqAbs(Vec2.init(3, 4), test_eps));
 
     const ray = seg.toRay();
     try std.testing.expect(ray.origin.approxEqAbs(seg.a, test_eps));
-    try std.testing.expect(ray.dir.approxEqAbs(Vec2.init(.{ 3, 4 }), test_eps));
+    try std.testing.expect(ray.dir.approxEqAbs(Vec2.init(3, 4), test_eps));
 }
 
 test "Segment: closestPoint" {
     const seg = Segment3.init(
-        Vec3.init(.{ 0, 0, 0 }),
-        Vec3.init(.{ 10, 0, 0 }),
+        Vec3.init(0, 0, 0),
+        Vec3.init(10, 0, 0),
     );
 
     // Point projects onto middle of segment
-    try std.testing.expect(seg.closestPoint(Vec3.init(.{ 5, 3, 0 })).approxEqAbs(Vec3.init(.{ 5, 0, 0 }), test_eps));
+    try std.testing.expect(seg.closestPoint(Vec3.init(5, 3, 0)).approxEqAbs(Vec3.init(5, 0, 0), test_eps));
 
     // Point before start — clamps to a
-    try std.testing.expect(seg.closestPoint(Vec3.init(.{ -5, 1, 0 })).approxEqAbs(Vec3.init(.{ 0, 0, 0 }), test_eps));
+    try std.testing.expect(seg.closestPoint(Vec3.init(-5, 1, 0)).approxEqAbs(Vec3.init(0, 0, 0), test_eps));
 
     // Point past end — clamps to b
-    try std.testing.expect(seg.closestPoint(Vec3.init(.{ 15, 1, 0 })).approxEqAbs(Vec3.init(.{ 10, 0, 0 }), test_eps));
+    try std.testing.expect(seg.closestPoint(Vec3.init(15, 1, 0)).approxEqAbs(Vec3.init(10, 0, 0), test_eps));
 }

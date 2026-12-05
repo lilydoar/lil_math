@@ -146,87 +146,87 @@ const Aabb3 = AabbType(3, f32);
 const test_eps: f32 = @sqrt(math.floatEps(f32));
 
 test "Aabb: contains" {
-    const box = Aabb3.init(Vec3.init(.{ -1, -1, -1 }), Vec3.init(.{ 1, 1, 1 }));
+    const box = Aabb3.init(Vec3.init(-1, -1, -1), Vec3.init(1, 1, 1));
     try std.testing.expect(box.contains(Vec3.zero));
-    try std.testing.expect(box.contains(Vec3.init(.{ 1, 1, 1 })));
-    try std.testing.expect(!box.contains(Vec3.init(.{ 2, 0, 0 })));
+    try std.testing.expect(box.contains(Vec3.init(1, 1, 1)));
+    try std.testing.expect(!box.contains(Vec3.init(2, 0, 0)));
 }
 
 test "Aabb: containsAabb" {
-    const outer = Aabb2.init(Vec2.init(.{ 0, 0 }), Vec2.init(.{ 10, 10 }));
-    const inner = Aabb2.init(Vec2.init(.{ 2, 2 }), Vec2.init(.{ 5, 5 }));
-    const partial = Aabb2.init(Vec2.init(.{ 5, 5 }), Vec2.init(.{ 15, 15 }));
+    const outer = Aabb2.init(Vec2.init(0, 0), Vec2.init(10, 10));
+    const inner = Aabb2.init(Vec2.init(2, 2), Vec2.init(5, 5));
+    const partial = Aabb2.init(Vec2.init(5, 5), Vec2.init(15, 15));
     try std.testing.expect(outer.containsAabb(inner));
     try std.testing.expect(!outer.containsAabb(partial));
 }
 
 test "Aabb: intersects" {
-    const a = Aabb2.init(Vec2.init(.{ 0, 0 }), Vec2.init(.{ 2, 2 }));
-    const b = Aabb2.init(Vec2.init(.{ 1, 1 }), Vec2.init(.{ 3, 3 }));
-    const c = Aabb2.init(Vec2.init(.{ 5, 5 }), Vec2.init(.{ 6, 6 }));
+    const a = Aabb2.init(Vec2.init(0, 0), Vec2.init(2, 2));
+    const b = Aabb2.init(Vec2.init(1, 1), Vec2.init(3, 3));
+    const c = Aabb2.init(Vec2.init(5, 5), Vec2.init(6, 6));
     try std.testing.expect(a.intersects(b));
     try std.testing.expect(!a.intersects(c));
 }
 
 test "Aabb: center, size, halfSize, volume" {
-    const box = Aabb3.init(Vec3.init(.{ -1, 0, 2 }), Vec3.init(.{ 3, 4, 8 }));
-    try std.testing.expect(box.center().approxEqAbs(Vec3.init(.{ 1, 2, 5 }), test_eps));
-    try std.testing.expect(box.size().approxEqAbs(Vec3.init(.{ 4, 4, 6 }), test_eps));
-    try std.testing.expect(box.halfSize().approxEqAbs(Vec3.init(.{ 2, 2, 3 }), test_eps));
+    const box = Aabb3.init(Vec3.init(-1, 0, 2), Vec3.init(3, 4, 8));
+    try std.testing.expect(box.center().approxEqAbs(Vec3.init(1, 2, 5), test_eps));
+    try std.testing.expect(box.size().approxEqAbs(Vec3.init(4, 4, 6), test_eps));
+    try std.testing.expect(box.halfSize().approxEqAbs(Vec3.init(2, 2, 3), test_eps));
     try std.testing.expectEqual(@as(f32, 96), box.volume());
 }
 
 test "Aabb: fromCenterSize" {
-    const box = Aabb3.fromCenterSize(Vec3.init(.{ 0, 0, 0 }), Vec3.init(.{ 4, 4, 4 }));
-    try std.testing.expect(box.min.approxEqAbs(Vec3.init(.{ -2, -2, -2 }), test_eps));
-    try std.testing.expect(box.max.approxEqAbs(Vec3.init(.{ 2, 2, 2 }), test_eps));
+    const box = Aabb3.fromCenterSize(Vec3.init(0, 0, 0), Vec3.init(4, 4, 4));
+    try std.testing.expect(box.min.approxEqAbs(Vec3.init(-2, -2, -2), test_eps));
+    try std.testing.expect(box.max.approxEqAbs(Vec3.init(2, 2, 2), test_eps));
 }
 
 test "Aabb: expand and merge" {
-    const box = Aabb3.init(Vec3.init(.{ 0, 0, 0 }), Vec3.init(.{ 1, 1, 1 }));
-    const expanded = box.expand(Vec3.init(.{ -1, 2, 0.5 }));
-    try std.testing.expect(expanded.min.approxEqAbs(Vec3.init(.{ -1, 0, 0 }), test_eps));
-    try std.testing.expect(expanded.max.approxEqAbs(Vec3.init(.{ 1, 2, 1 }), test_eps));
+    const box = Aabb3.init(Vec3.init(0, 0, 0), Vec3.init(1, 1, 1));
+    const expanded = box.expand(Vec3.init(-1, 2, 0.5));
+    try std.testing.expect(expanded.min.approxEqAbs(Vec3.init(-1, 0, 0), test_eps));
+    try std.testing.expect(expanded.max.approxEqAbs(Vec3.init(1, 2, 1), test_eps));
 
-    const other = Aabb3.init(Vec3.init(.{ -3, -3, -3 }), Vec3.init(.{ -2, -2, -2 }));
+    const other = Aabb3.init(Vec3.init(-3, -3, -3), Vec3.init(-2, -2, -2));
     const merged = box.merge(other);
-    try std.testing.expect(merged.min.approxEqAbs(Vec3.init(.{ -3, -3, -3 }), test_eps));
-    try std.testing.expect(merged.max.approxEqAbs(Vec3.init(.{ 1, 1, 1 }), test_eps));
+    try std.testing.expect(merged.min.approxEqAbs(Vec3.init(-3, -3, -3), test_eps));
+    try std.testing.expect(merged.max.approxEqAbs(Vec3.init(1, 1, 1), test_eps));
 }
 
 test "Aabb: closestPoint" {
-    const box = Aabb2.init(Vec2.init(.{ 0, 0 }), Vec2.init(.{ 4, 4 }));
+    const box = Aabb2.init(Vec2.init(0, 0), Vec2.init(4, 4));
     // Inside — returns the point itself
-    try std.testing.expect(box.closestPoint(Vec2.init(.{ 2, 2 })).approxEqAbs(Vec2.init(.{ 2, 2 }), test_eps));
+    try std.testing.expect(box.closestPoint(Vec2.init(2, 2)).approxEqAbs(Vec2.init(2, 2), test_eps));
     // Outside — clamps
-    try std.testing.expect(box.closestPoint(Vec2.init(.{ -1, 5 })).approxEqAbs(Vec2.init(.{ 0, 4 }), test_eps));
+    try std.testing.expect(box.closestPoint(Vec2.init(-1, 5)).approxEqAbs(Vec2.init(0, 4), test_eps));
 }
 
 test "Aabb: intersectsRay hit" {
-    const box = Aabb3.init(Vec3.init(.{ -1, -1, -1 }), Vec3.init(.{ 1, 1, 1 }));
-    const ray = Ray3.init(Vec3.init(.{ -5, 0, 0 }), Vec3.init(.{ 1, 0, 0 }));
+    const box = Aabb3.init(Vec3.init(-1, -1, -1), Vec3.init(1, 1, 1));
+    const ray = Ray3.init(Vec3.init(-5, 0, 0), Vec3.init(1, 0, 0));
     const t = box.intersectsRay(ray) orelse return error.TestUnexpectedResult;
     // Ray hits the box at x=-1, so t=4
     try std.testing.expectEqual(@as(f32, 4), t);
 }
 
 test "Aabb: intersectsRay miss" {
-    const box = Aabb3.init(Vec3.init(.{ -1, -1, -1 }), Vec3.init(.{ 1, 1, 1 }));
-    const ray = Ray3.init(Vec3.init(.{ -5, 5, 0 }), Vec3.init(.{ 1, 0, 0 }));
+    const box = Aabb3.init(Vec3.init(-1, -1, -1), Vec3.init(1, 1, 1));
+    const ray = Ray3.init(Vec3.init(-5, 5, 0), Vec3.init(1, 0, 0));
     try std.testing.expect(box.intersectsRay(ray) == null);
 }
 
 test "Aabb: intersectsRay origin inside" {
-    const box = Aabb3.init(Vec3.init(.{ -1, -1, -1 }), Vec3.init(.{ 1, 1, 1 }));
-    const ray = Ray3.init(Vec3.zero, Vec3.init(.{ 1, 0, 0 }));
+    const box = Aabb3.init(Vec3.init(-1, -1, -1), Vec3.init(1, 1, 1));
+    const ray = Ray3.init(Vec3.zero, Vec3.init(1, 0, 0));
     const t = box.intersectsRay(ray) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(f32, 0), t);
     try std.testing.expectEqual(@as(f32, -1), box.intersectLine(ray).?.entry);
 }
 
 test "ray queries reject aabbs behind the origin and preserve signed line parameters" {
-    const ray = Ray3.init(Vec3.zero, Vec3.init(.{ 2, 0, 0 }));
-    const shape = Aabb3.init(Vec3.init(.{ -5, -1, -1 }), Vec3.init(.{ -3, 1, 1 }));
+    const ray = Ray3.init(Vec3.zero, Vec3.init(2, 0, 0));
+    const shape = Aabb3.init(Vec3.init(-5, -1, -1), Vec3.init(-3, 1, 1));
     try std.testing.expectEqual(null, shape.intersectRay(ray));
     try std.testing.expectEqual(null, shape.intersectRay(Ray3.init(Vec3.zero, Vec3.zero)));
     try std.testing.expectEqual(HitInterval(f32){ .entry = -2.5, .exit = -1.5 }, shape.intersectLine(ray).?);

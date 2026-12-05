@@ -2,7 +2,7 @@ const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
 const VecType = @import("vec.zig").VecType;
-const MatType = @import("mat.zig").MatType;
+const SquareMatType = @import("mat.zig").SquareMatType;
 
 /// 2D rotor (geometric algebra equivalent of a complex unit phasor).
 /// Represents a rotation as `cos(angle/2) + sin(angle/2) * e12`.
@@ -10,8 +10,8 @@ const MatType = @import("mat.zig").MatType;
 pub fn Rotor2Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
-    const Mat2S = MatType(2, Scalar);
-    const Mat3S = MatType(3, Scalar);
+    const Mat2S = SquareMatType(2, Scalar);
+    const Mat3S = SquareMatType(3, Scalar);
 
     return struct {
         const Self = @This();
@@ -71,7 +71,7 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 
         /// Returns null for zero or non-finite coefficients.
         pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(2, Scalar).init(.{ self.a, self.b }).normalizeChecked() orelse return null;
+            const unit = VecType(2, Scalar).init(self.a, self.b).normalizeChecked() orelse return null;
             return .{ .a = unit.v[0], .b = unit.v[1] };
         }
 
@@ -153,8 +153,8 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 pub fn Rotor3Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
-    const Mat3S = MatType(3, Scalar);
-    const Mat4S = MatType(4, Scalar);
+    const Mat3S = SquareMatType(3, Scalar);
+    const Mat4S = SquareMatType(4, Scalar);
 
     return struct {
         const Self = @This();
@@ -207,11 +207,11 @@ pub fn Rotor3Type(comptime Scalar: type) type {
                 const ay = @abs(from.v[1]);
                 const az = @abs(from.v[2]);
                 const perp = if (ax < ay and ax < az)
-                    Vec3S.init(.{ 1, 0, 0 })
+                    Vec3S.init(1, 0, 0)
                 else if (ay < az)
-                    Vec3S.init(.{ 0, 1, 0 })
+                    Vec3S.init(0, 1, 0)
                 else
-                    Vec3S.init(.{ 0, 0, 1 });
+                    Vec3S.init(0, 0, 1);
                 // cross(from, perp) gives a vector perpendicular to from
                 const px = from.v[1] * perp.v[2] - from.v[2] * perp.v[1];
                 const py = from.v[2] * perp.v[0] - from.v[0] * perp.v[2];
@@ -233,9 +233,9 @@ pub fn Rotor3Type(comptime Scalar: type) type {
         /// Create a rotor from Euler angles (radians). Convention: YXZ (yaw-pitch-roll).
         /// Applied as: roll (Z) first, then pitch (X), then yaw (Y).
         pub inline fn fromEuler(yaw: Scalar, pitch: Scalar, roll: Scalar) Self {
-            const ry = Self.fromAxisAngle(yaw, Vec3S.init(.{ 0, 1, 0 }));
-            const rx = Self.fromAxisAngle(pitch, Vec3S.init(.{ 1, 0, 0 }));
-            const rz = Self.fromAxisAngle(roll, Vec3S.init(.{ 0, 0, 1 }));
+            const ry = Self.fromAxisAngle(yaw, Vec3S.init(0, 1, 0));
+            const rx = Self.fromAxisAngle(pitch, Vec3S.init(1, 0, 0));
+            const rz = Self.fromAxisAngle(roll, Vec3S.init(0, 0, 1));
             return ry.mul(rx.mul(rz));
         }
 
@@ -277,7 +277,7 @@ pub fn Rotor3Type(comptime Scalar: type) type {
 
         /// Returns null for zero or non-finite coefficients.
         pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(4, Scalar).init(.{ self.a, self.b01, self.b02, self.b12 }).normalizeChecked() orelse return null;
+            const unit = VecType(4, Scalar).init(self.a, self.b01, self.b02, self.b12).normalizeChecked() orelse return null;
             return .{ .a = unit.v[0], .b01 = unit.v[1], .b02 = unit.v[2], .b12 = unit.v[3] };
         }
 
@@ -396,8 +396,8 @@ const eps_normal: f32 = @sqrt(math.floatEps(f32));
 
 test "Rotor2: fromAngle + rotate" {
     const pi = math.pi;
-    const e1 = Vec2.init(.{ 1, 0 });
-    const e2 = Vec2.init(.{ 0, 1 });
+    const e1 = Vec2.init(1, 0);
+    const e2 = Vec2.init(0, 1);
 
     // 90° CCW: e1 → e2
     const r90 = Rot2.fromAngle(pi / 2.0);
@@ -405,17 +405,17 @@ test "Rotor2: fromAngle + rotate" {
 
     // 180°: e1 → -e1
     const r180 = Rot2.fromAngle(pi);
-    if (!r180.rotate(e1).approxEqAbs(Vec2.init(.{ -1, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEqAbs(Vec2.init(-1, 0), eps_normal)) return error.TestUnexpectedResult;
 
     // 45°
     const r45 = Rot2.fromAngle(pi / 4.0);
     const s = @sqrt(2.0) / 2.0;
-    if (!r45.rotate(e1).approxEqAbs(Vec2.init(.{ s, s }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r45.rotate(e1).approxEqAbs(Vec2.init(s, s), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: fromVecs" {
-    const e1 = Vec2.init(.{ 1, 0 });
-    const e2 = Vec2.init(.{ 0, 1 });
+    const e1 = Vec2.init(1, 0);
+    const e2 = Vec2.init(0, 1);
 
     // from e1 to e2 (90° CCW)
     const r = Rot2.fromVecs(e1, e2);
@@ -426,23 +426,23 @@ test "Rotor2: fromVecs" {
     if (!r2.rotate(e2).approxEqAbs(e1, eps_normal)) return error.TestUnexpectedResult;
 
     // 180° edge case
-    const r180 = Rot2.fromVecs(e1, Vec2.init(.{ -1, 0 }));
-    if (!r180.rotate(e1).approxEqAbs(Vec2.init(.{ -1, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    const r180 = Rot2.fromVecs(e1, Vec2.init(-1, 0));
+    if (!r180.rotate(e1).approxEqAbs(Vec2.init(-1, 0), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: mul composes rotations" {
     const pi = math.pi;
-    const e1 = Vec2.init(.{ 1, 0 });
+    const e1 = Vec2.init(1, 0);
 
     // Two 45° rotations = one 90°
     const r45 = Rot2.fromAngle(pi / 4.0);
     const r90 = r45.mul(r45);
-    if (!r90.rotate(e1).approxEqAbs(Vec2.init(.{ 0, 1 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEqAbs(Vec2.init(0, 1), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: reverse undoes rotation" {
     const pi = math.pi;
-    const v = Vec2.init(.{ 3, 4 });
+    const v = Vec2.init(3, 4);
     const r = Rot2.fromAngle(pi / 3.0);
     const rotated = r.rotate(v);
     const back = r.reverse().rotate(rotated);
@@ -462,7 +462,7 @@ test "Rotor2: toMat2 matches rotate" {
     const pi = math.pi;
     const r = Rot2.fromAngle(pi / 3.0);
     const m = r.toMat2();
-    const v = Vec2.init(.{ 2, -1 });
+    const v = Vec2.init(2, -1);
     if (!m.mulVec(v).approxEqAbs(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
 }
 
@@ -484,9 +484,9 @@ test "Rotor2: slerp endpoints" {
 
 test "Rotor3: fromAxisAngle + rotate" {
     const pi = math.pi;
-    const e1 = Vec3.init(.{ 1, 0, 0 });
-    const e2 = Vec3.init(.{ 0, 1, 0 });
-    const e3 = Vec3.init(.{ 0, 0, 1 });
+    const e1 = Vec3.init(1, 0, 0);
+    const e2 = Vec3.init(0, 1, 0);
+    const e3 = Vec3.init(0, 0, 1);
 
     // 90° around z: e1 → e2
     const rz = Rot3.fromAxisAngle(pi / 2.0, e3);
@@ -494,7 +494,7 @@ test "Rotor3: fromAxisAngle + rotate" {
 
     // 90° around y: e1 → -e3
     const ry = Rot3.fromAxisAngle(pi / 2.0, e2);
-    if (!ry.rotate(e1).approxEqAbs(Vec3.init(.{ 0, 0, -1 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!ry.rotate(e1).approxEqAbs(Vec3.init(0, 0, -1), eps_normal)) return error.TestUnexpectedResult;
 
     // 90° around x: e2 → e3
     const rx = Rot3.fromAxisAngle(pi / 2.0, e1);
@@ -502,9 +502,9 @@ test "Rotor3: fromAxisAngle + rotate" {
 }
 
 test "Rotor3: fromVecs" {
-    const e1 = Vec3.init(.{ 1, 0, 0 });
-    const e2 = Vec3.init(.{ 0, 1, 0 });
-    const e3 = Vec3.init(.{ 0, 0, 1 });
+    const e1 = Vec3.init(1, 0, 0);
+    const e2 = Vec3.init(0, 1, 0);
+    const e3 = Vec3.init(0, 0, 1);
 
     // e1 → e2
     const r = Rot3.fromVecs(e1, e2);
@@ -515,43 +515,43 @@ test "Rotor3: fromVecs" {
     if (!r2.rotate(e1).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
 
     // 180° edge case: e1 → -e1
-    const r180 = Rot3.fromVecs(e1, Vec3.init(.{ -1, 0, 0 }));
-    if (!r180.rotate(e1).approxEqAbs(Vec3.init(.{ -1, 0, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    const r180 = Rot3.fromVecs(e1, Vec3.init(-1, 0, 0));
+    if (!r180.rotate(e1).approxEqAbs(Vec3.init(-1, 0, 0), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: mul composes rotations" {
     const pi = math.pi;
-    const e1 = Vec3.init(.{ 1, 0, 0 });
-    const e3 = Vec3.init(.{ 0, 0, 1 });
+    const e1 = Vec3.init(1, 0, 0);
+    const e3 = Vec3.init(0, 0, 1);
 
     // Two 45° around z = one 90° around z
     const r45 = Rot3.fromAxisAngle(pi / 4.0, e3);
     const r90 = r45.mul(r45);
-    if (!r90.rotate(e1).approxEqAbs(Vec3.init(.{ 0, 1, 0 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEqAbs(Vec3.init(0, 1, 0), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: reverse undoes rotation" {
     const pi = math.pi;
-    const v = Vec3.init(.{ 1, 2, 3 });
-    const r = Rot3.fromAxisAngle(pi / 5.0, Vec3.init(.{ 1, 1, 1 }).normalize());
+    const v = Vec3.init(1, 2, 3);
+    const r = Rot3.fromAxisAngle(pi / 5.0, Vec3.init(1, 1, 1).normalize());
     const back = r.reverse().rotate(r.rotate(v));
     if (!back.approxEqAbs(v, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: toMat3 matches rotate" {
     const pi = math.pi;
-    const r = Rot3.fromAxisAngle(pi / 3.0, Vec3.init(.{ 0, 1, 1 }).normalize());
+    const r = Rot3.fromAxisAngle(pi / 3.0, Vec3.init(0, 1, 1).normalize());
     const m = r.toMat3();
-    const v = Vec3.init(.{ 2, -1, 3 });
+    const v = Vec3.init(2, -1, 3);
     if (!m.mulVec(v).approxEqAbs(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: toMat4 matches rotate" {
     const pi = math.pi;
-    const r = Rot3.fromAxisAngle(pi / 4.0, Vec3.init(.{ 1, 0, 0 }));
+    const r = Rot3.fromAxisAngle(pi / 4.0, Vec3.init(1, 0, 0));
     const m = r.toMat4();
-    const v = Vec4.init(.{ 2, -1, 3, 1 });
-    const rotated = r.rotate(Vec3.init(.{ 2, -1, 3 }));
+    const v = Vec4.init(2, -1, 3, 1);
+    const rotated = r.rotate(Vec3.init(2, -1, 3));
     const mat_result = m.mulVec(v);
     if (@abs(mat_result.v[0] - rotated.v[0]) > 1e-5) return error.TestUnexpectedResult;
     if (@abs(mat_result.v[1] - rotated.v[1]) > 1e-5) return error.TestUnexpectedResult;
@@ -561,7 +561,7 @@ test "Rotor3: toMat4 matches rotate" {
 
 test "Rotor3: slerp endpoints and midpoint" {
     const pi = math.pi;
-    const e3 = Vec3.init(.{ 0, 0, 1 });
+    const e3 = Vec3.init(0, 0, 1);
     const r0 = Rot3.identity;
     const r1 = Rot3.fromAxisAngle(pi / 2.0, e3);
 
@@ -581,13 +581,13 @@ test "Rotor3: slerp endpoints and midpoint" {
 
 test "Rotor3: fromEuler basic" {
     const pi = math.pi;
-    const e1 = Vec3.init(.{ 1, 0, 0 });
-    const e2 = Vec3.init(.{ 0, 1, 0 });
-    const e3 = Vec3.init(.{ 0, 0, 1 });
+    const e1 = Vec3.init(1, 0, 0);
+    const e2 = Vec3.init(0, 1, 0);
+    const e3 = Vec3.init(0, 0, 1);
 
     // Pure yaw 90° around y: e1 → -e3
     const r_yaw = Rot3.fromEuler(pi / 2.0, 0, 0);
-    if (!r_yaw.rotate(e1).approxEqAbs(Vec3.init(.{ 0, 0, -1 }), eps_normal)) return error.TestUnexpectedResult;
+    if (!r_yaw.rotate(e1).approxEqAbs(Vec3.init(0, 0, -1), eps_normal)) return error.TestUnexpectedResult;
 
     // Pure pitch 90° around x: e2 → e3
     const r_pitch = Rot3.fromEuler(0, pi / 2.0, 0);

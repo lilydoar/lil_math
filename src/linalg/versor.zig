@@ -2,7 +2,7 @@ const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
 const VecType = @import("vec.zig").VecType;
-const MatType = @import("mat.zig").MatType;
+const SquareMatType = @import("mat.zig").SquareMatType;
 const Rotor2Type = @import("rotor.zig").Rotor2Type;
 const Rotor3Type = @import("rotor.zig").Rotor3Type;
 
@@ -27,8 +27,8 @@ const Rotor3Type = @import("rotor.zig").Rotor3Type;
 pub fn Versor2Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
-    const Mat2S = MatType(2, Scalar);
-    const Mat3S = MatType(3, Scalar);
+    const Mat2S = SquareMatType(2, Scalar);
+    const Mat3S = SquareMatType(3, Scalar);
     const Rot2S = Rotor2Type(Scalar);
 
     return struct {
@@ -171,7 +171,7 @@ pub fn Versor2Type(comptime Scalar: type) type {
 
         /// Returns null for zero or non-finite coefficients.
         pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(2, Scalar).init(self.c).normalizeChecked() orelse return null;
+            const unit = VecType(2, Scalar).fromArray(self.c).normalizeChecked() orelse return null;
             return .{ .c = unit.v, .parity = self.parity };
         }
 
@@ -305,8 +305,8 @@ pub fn Versor2Type(comptime Scalar: type) type {
 pub fn Versor3Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
-    const Mat3S = MatType(3, Scalar);
-    const Mat4S = MatType(4, Scalar);
+    const Mat3S = SquareMatType(3, Scalar);
+    const Mat4S = SquareMatType(4, Scalar);
     const Rot3S = Rotor3Type(Scalar);
 
     return struct {
@@ -525,7 +525,7 @@ pub fn Versor3Type(comptime Scalar: type) type {
 
         /// Returns null for zero or non-finite coefficients.
         pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(4, Scalar).init(self.c).normalizeChecked() orelse return null;
+            const unit = VecType(4, Scalar).fromArray(self.c).normalizeChecked() orelse return null;
             return .{ .c = unit.v, .parity = self.parity };
         }
 
@@ -583,9 +583,9 @@ pub fn Versor3Type(comptime Scalar: type) type {
                 },
                 .odd => {
                     // Build matrix by applying the versor to each basis vector.
-                    const e1 = self.apply(Vec3S.init(.{ 1, 0, 0 }));
-                    const e2 = self.apply(Vec3S.init(.{ 0, 1, 0 }));
-                    const e3 = self.apply(Vec3S.init(.{ 0, 0, 1 }));
+                    const e1 = self.apply(Vec3S.init(1, 0, 0));
+                    const e2 = self.apply(Vec3S.init(0, 1, 0));
+                    const e3 = self.apply(Vec3S.init(0, 0, 1));
                     return .{ .m = .{
                         .{ e1.v[0], e1.v[1], e1.v[2] },
                         .{ e2.v[0], e2.v[1], e2.v[2] },
@@ -676,7 +676,7 @@ const eps_normal: f32 = @sqrt(math.floatEps(f32));
 const eps_loose: f32 = 1e-3;
 
 test "Versor2: identity" {
-    const v = Vec2.init(.{ 3, 4 });
+    const v = Vec2.init(3, 4);
     const result = Versor2.identity.apply(v);
     try std.testing.expect(result.approxEqAbs(v, eps_normal));
 }
@@ -684,7 +684,7 @@ test "Versor2: identity" {
 test "Versor2: rotation matches Rot2" {
     const pi = math.pi;
     const angle: f32 = pi / 3.0;
-    const v = Vec2.init(.{ 1, 0 });
+    const v = Vec2.init(1, 0);
 
     const rot = Rot2.fromAngle(angle);
     const versor = Versor2.fromAngle(angle);
@@ -694,37 +694,37 @@ test "Versor2: rotation matches Rot2" {
 
 test "Versor2: reflection across Y axis" {
     // Normal = (1, 0) → reflects X coordinate
-    const refl = Versor2.fromReflection(Vec2.init(.{ 1, 0 }));
-    const v = Vec2.init(.{ 3, 4 });
+    const refl = Versor2.fromReflection(Vec2.init(1, 0));
+    const v = Vec2.init(3, 4);
     const result = refl.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ -3, 4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(-3, 4), eps_normal));
     try std.testing.expectEqual(Versor2.Parity.odd, refl.parity);
 }
 
 test "Versor2: reflection across X axis" {
-    const refl = Versor2.fromReflection(Vec2.init(.{ 0, 1 }));
-    const result = refl.apply(Vec2.init(.{ 3, 4 }));
-    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ 3, -4 }), eps_normal));
+    const refl = Versor2.fromReflection(Vec2.init(0, 1));
+    const result = refl.apply(Vec2.init(3, 4));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(3, -4), eps_normal));
 }
 
 test "Versor2: two reflections compose to rotation" {
     // Reflecting across X then Y should give 180° rotation
-    const refl_x = Versor2.fromReflection(Vec2.init(.{ 1, 0 }));
-    const refl_y = Versor2.fromReflection(Vec2.init(.{ 0, 1 }));
+    const refl_x = Versor2.fromReflection(Vec2.init(1, 0));
+    const refl_y = Versor2.fromReflection(Vec2.init(0, 1));
     const composed = refl_y.mul(refl_x); // apply refl_x first
     try std.testing.expectEqual(Versor2.Parity.even, composed.parity);
 
-    const v = Vec2.init(.{ 3, 4 });
+    const v = Vec2.init(3, 4);
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ -3, -4 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(-3, -4), eps_normal));
 }
 
 test "Versor2: mul applies b first then a" {
-    const refl = Versor2.fromReflection(Vec2.init(.{ 1, 0 }));
+    const refl = Versor2.fromReflection(Vec2.init(1, 0));
     const rot = Versor2.fromAngle(math.pi / 2.0);
     const composed = rot.mul(refl); // reflect first, then rotate
 
-    const v = Vec2.init(.{ 1, 0 });
+    const v = Vec2.init(1, 0);
     const step1 = refl.apply(v); // (-1, 0)
     const step2 = rot.apply(step1); // (0, -1)
     const result = composed.apply(v);
@@ -748,7 +748,7 @@ test "Versor2: toMat2 rotation" {
 }
 
 test "Versor2: toMat2 reflection" {
-    const refl = Versor2.fromReflection(Vec2.init(.{ 1, 0 }));
+    const refl = Versor2.fromReflection(Vec2.init(1, 0));
     const m = refl.toMat2();
     // Should be diag(-1, 1)
     try std.testing.expect(@abs(m.m[0][0] - @as(f32, -1)) <= eps_normal);
@@ -760,14 +760,14 @@ test "Versor2: slerp endpoints" {
     const r1 = Versor2.fromAngle(math.pi / 2.0);
     const s0 = Versor2.slerp(r0, r1, 0);
     const s1 = Versor2.slerp(r0, r1, 1);
-    const v = Vec2.init(.{ 1, 0 });
+    const v = Vec2.init(1, 0);
     try std.testing.expect(s0.apply(v).approxEqAbs(r0.apply(v), eps_normal));
     try std.testing.expect(s1.apply(v).approxEqAbs(r1.apply(v), eps_normal));
 }
 
 test "Versor2: slerp between reflections" {
-    const r0 = Versor2.fromReflection(Vec2.init(.{ 1, 0 }));
-    const r1 = Versor2.fromReflection(Vec2.init(.{ 0, 1 }));
+    const r0 = Versor2.fromReflection(Vec2.init(1, 0));
+    const r1 = Versor2.fromReflection(Vec2.init(0, 1));
     const mid = Versor2.slerp(r0, r1, 0.5);
     try std.testing.expectEqual(Versor2.Parity.odd, mid.parity);
     // Midpoint should be unit length
@@ -775,16 +775,16 @@ test "Versor2: slerp between reflections" {
 }
 
 test "Versor3: identity" {
-    const v = Vec3.init(.{ 3, 4, 5 });
+    const v = Vec3.init(3, 4, 5);
     const result = Versor3.identity.apply(v);
     try std.testing.expect(result.approxEqAbs(v, eps_normal));
 }
 
 test "Versor3: rotation matches Rot3" {
     const pi = math.pi;
-    const axis = Vec3.init(.{ 0, 1, 0 });
+    const axis = Vec3.init(0, 1, 0);
     const angle: f32 = pi / 3.0;
-    const v = Vec3.init(.{ 1, 0, 0 });
+    const v = Vec3.init(1, 0, 0);
 
     const rot = Rot3.fromAxisAngle(angle, axis);
     const versor = Versor3.fromRotor(rot);
@@ -794,13 +794,13 @@ test "Versor3: rotation matches Rot3" {
 
 test "Versor3: fromAxisAngle matches Rot3 rotation" {
     const pi = math.pi;
-    const axis = Vec3.init(.{ 0, 1, 0 });
-    const v = Vec3.init(.{ 1, 0, 0 });
+    const axis = Vec3.init(0, 1, 0);
+    const v = Vec3.init(1, 0, 0);
 
     // 90° around Y: (1,0,0) → (0,0,-1)
     const versor = Versor3.fromAxisAngle(pi / 2.0, axis);
     const result = versor.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 0, 0, -1 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(0, 0, -1), eps_normal));
 
     // Also verify via Rot3
     const rot = Rot3.fromAxisAngle(pi / 2.0, axis);
@@ -808,43 +808,43 @@ test "Versor3: fromAxisAngle matches Rot3 rotation" {
 }
 
 test "Versor3: reflection across YZ plane" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
-    const v = Vec3.init(.{ 3, 4, 5 });
+    const refl = Versor3.fromReflection(Vec3.init(1, 0, 0));
+    const v = Vec3.init(3, 4, 5);
     const result = refl.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -3, 4, 5 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(-3, 4, 5), eps_normal));
     try std.testing.expectEqual(Versor3.Parity.odd, refl.parity);
 }
 
 test "Versor3: reflection across XZ plane" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 0, 1, 0 }));
-    const result = refl.apply(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, -4, 5 }), eps_normal));
+    const refl = Versor3.fromReflection(Vec3.init(0, 1, 0));
+    const result = refl.apply(Vec3.init(3, 4, 5));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(3, -4, 5), eps_normal));
 }
 
 test "Versor3: reflection across XY plane" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 0, 0, 1 }));
-    const result = refl.apply(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, 4, -5 }), eps_normal));
+    const refl = Versor3.fromReflection(Vec3.init(0, 0, 1));
+    const result = refl.apply(Vec3.init(3, 4, 5));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(3, 4, -5), eps_normal));
 }
 
 test "Versor3: two reflections compose to rotation" {
-    const refl_x = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
-    const refl_y = Versor3.fromReflection(Vec3.init(.{ 0, 1, 0 }));
+    const refl_x = Versor3.fromReflection(Vec3.init(1, 0, 0));
+    const refl_y = Versor3.fromReflection(Vec3.init(0, 1, 0));
     const composed = refl_y.mul(refl_x); // reflect X first, then Y
     try std.testing.expectEqual(Versor3.Parity.even, composed.parity);
 
     // Two perpendicular reflections = 180° rotation around Z
-    const v = Vec3.init(.{ 1, 0, 0 });
+    const v = Vec3.init(1, 0, 0);
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -1, 0, 0 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(-1, 0, 0), eps_normal));
 }
 
 test "Versor3: mul applies b first then a" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
-    const rot = Versor3.fromAxisAngle(math.pi / 2.0, Vec3.init(.{ 0, 1, 0 }));
+    const refl = Versor3.fromReflection(Vec3.init(1, 0, 0));
+    const rot = Versor3.fromAxisAngle(math.pi / 2.0, Vec3.init(0, 1, 0));
     const composed = rot.mul(refl); // reflect first, then rotate
 
-    const v = Vec3.init(.{ 1, 0, 0 });
+    const v = Vec3.init(1, 0, 0);
     const step1 = refl.apply(v);
     const step2 = rot.apply(step1);
     const result = composed.apply(v);
@@ -852,14 +852,14 @@ test "Versor3: mul applies b first then a" {
 }
 
 test "Versor3: three-way composition" {
-    const r1 = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
-    const r2 = Versor3.fromAxisAngle(math.pi / 4.0, Vec3.init(.{ 0, 0, 1 }));
-    const r3 = Versor3.fromReflection(Vec3.init(.{ 0, 1, 0 }));
+    const r1 = Versor3.fromReflection(Vec3.init(1, 0, 0));
+    const r2 = Versor3.fromAxisAngle(math.pi / 4.0, Vec3.init(0, 0, 1));
+    const r3 = Versor3.fromReflection(Vec3.init(0, 1, 0));
 
     // r3.mul(r2).mul(r1) = apply r1, then r2, then r3
     const composed = r3.mul(r2).mul(r1);
 
-    const v = Vec3.init(.{ 1, 2, 3 });
+    const v = Vec3.init(1, 2, 3);
     const step1 = r1.apply(v);
     const step2 = r2.apply(step1);
     const step3 = r3.apply(step2);
@@ -868,7 +868,7 @@ test "Versor3: three-way composition" {
 }
 
 test "Versor3: roundtrip toRotor/fromRotor" {
-    const axis = Vec3.init(.{ 0.5774, 0.5774, 0.5774 });
+    const axis = Vec3.init(0.5774, 0.5774, 0.5774);
     const angle: f32 = 1.23;
     const rot = Rot3.fromAxisAngle(angle, axis.normalize());
     const versor = Versor3.fromRotor(rot);
@@ -880,12 +880,12 @@ test "Versor3: roundtrip toRotor/fromRotor" {
 }
 
 test "Versor3: toRotor returns null for odd" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
+    const refl = Versor3.fromReflection(Vec3.init(1, 0, 0));
     try std.testing.expectEqual(@as(?Rot3, null), refl.toRotor());
 }
 
 test "Versor3: toMat3 rotation matches Rot3" {
-    const axis = Vec3.init(.{ 0, 1, 0 });
+    const axis = Vec3.init(0, 1, 0);
     const angle: f32 = math.pi / 3.0;
     const versor = Versor3.fromAxisAngle(angle, axis);
     const rot = Rot3.fromAxisAngle(angle, axis);
@@ -893,7 +893,7 @@ test "Versor3: toMat3 rotation matches Rot3" {
 }
 
 test "Versor3: toMat3 reflection has det = -1" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
+    const refl = Versor3.fromReflection(Vec3.init(1, 0, 0));
     const m = refl.toMat3();
     // det of reflection across YZ = -1
     // m should be diag(-1, 1, 1)
@@ -903,48 +903,48 @@ test "Versor3: toMat3 reflection has det = -1" {
 }
 
 test "Versor3: reflection preserves length" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 0.5774, 0.5774, 0.5774 }).normalize());
-    const v = Vec3.init(.{ 3, 4, 5 });
+    const refl = Versor3.fromReflection(Vec3.init(0.5774, 0.5774, 0.5774).normalize());
+    const v = Vec3.init(3, 4, 5);
     const result = refl.apply(v);
     try std.testing.expect(@abs(v.len() - result.len()) <= eps_normal);
 }
 
 test "Versor3: reverse inverts transformation" {
-    const versor = Versor3.fromAxisAngle(1.23, Vec3.init(.{ 0, 1, 0 }));
-    const v = Vec3.init(.{ 1, 2, 3 });
+    const versor = Versor3.fromAxisAngle(1.23, Vec3.init(0, 1, 0));
+    const v = Vec3.init(1, 2, 3);
     const forward = versor.apply(v);
     const back = versor.reverse().apply(forward);
     try std.testing.expect(back.approxEqAbs(v, eps_normal));
 }
 
 test "Versor3: reverse inverts reflection" {
-    const refl = Versor3.fromReflection(Vec3.init(.{ 0.5774, 0.5774, 0.5774 }).normalize());
-    const v = Vec3.init(.{ 1, 2, 3 });
+    const refl = Versor3.fromReflection(Vec3.init(0.5774, 0.5774, 0.5774).normalize());
+    const v = Vec3.init(1, 2, 3);
     const forward = refl.apply(v);
     const back = refl.reverse().apply(forward);
     try std.testing.expect(back.approxEqAbs(v, eps_normal));
 }
 
 test "Versor3: slerp endpoints" {
-    const r0 = Versor3.fromAxisAngle(0, Vec3.init(.{ 0, 1, 0 }));
-    const r1 = Versor3.fromAxisAngle(math.pi / 2.0, Vec3.init(.{ 0, 1, 0 }));
+    const r0 = Versor3.fromAxisAngle(0, Vec3.init(0, 1, 0));
+    const r1 = Versor3.fromAxisAngle(math.pi / 2.0, Vec3.init(0, 1, 0));
     const s1 = Versor3.slerp(r0, r1, 1);
     // At t=1, should match r1
-    const v = Vec3.init(.{ 1, 0, 0 });
+    const v = Vec3.init(1, 0, 0);
     try std.testing.expect(s1.apply(v).approxEqAbs(r1.apply(v), eps_normal));
 }
 
 test "Versor3: slerp between reflections" {
-    const r0 = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
-    const r1 = Versor3.fromReflection(Vec3.init(.{ 0, 1, 0 }));
+    const r0 = Versor3.fromReflection(Vec3.init(1, 0, 0));
+    const r1 = Versor3.fromReflection(Vec3.init(0, 1, 0));
     const mid = Versor3.slerp(r0, r1, 0.5);
     try std.testing.expectEqual(Versor3.Parity.odd, mid.parity);
     try std.testing.expect(@abs(mid.lenSqr() - @as(f32, 1.0)) <= eps_normal);
 }
 
 test "Versor3: det" {
-    const rot = Versor3.fromAxisAngle(1.0, Vec3.init(.{ 0, 1, 0 }));
+    const rot = Versor3.fromAxisAngle(1.0, Vec3.init(0, 1, 0));
     try std.testing.expectEqual(@as(f32, 1), rot.det());
-    const refl = Versor3.fromReflection(Vec3.init(.{ 1, 0, 0 }));
+    const refl = Versor3.fromReflection(Vec3.init(1, 0, 0));
     try std.testing.expectEqual(@as(f32, -1), refl.det());
 }

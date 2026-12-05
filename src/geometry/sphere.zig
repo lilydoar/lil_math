@@ -108,53 +108,53 @@ fn expectApproxScalar(actual: f32, expected: f32) !void {
 test "Sphere: contains" {
     const s = Sphere.init(Vec3.zero, 2);
     try std.testing.expect(s.contains(Vec3.zero));
-    try std.testing.expect(s.contains(Vec3.init(.{ 1, 1, 0 })));
-    try std.testing.expect(!s.contains(Vec3.init(.{ 2, 2, 0 })));
+    try std.testing.expect(s.contains(Vec3.init(1, 1, 0)));
+    try std.testing.expect(!s.contains(Vec3.init(2, 2, 0)));
 }
 
 test "Sphere: intersects (sphere-sphere)" {
     const a = Sphere.init(Vec3.zero, 1);
-    const b = Sphere.init(Vec3.init(.{ 1.5, 0, 0 }), 1);
-    const c = Sphere.init(Vec3.init(.{ 5, 0, 0 }), 1);
+    const b = Sphere.init(Vec3.init(1.5, 0, 0), 1);
+    const c = Sphere.init(Vec3.init(5, 0, 0), 1);
     try std.testing.expect(a.intersects(b));
     try std.testing.expect(!a.intersects(c));
 }
 
 test "Sphere: intersectsAabb" {
-    const s = Sphere.init(Vec3.init(.{ 3, 0, 0 }), 2);
-    const hit = Aabb3.init(Vec3.init(.{ 0, 0, 0 }), Vec3.init(.{ 2, 2, 2 }));
-    const miss = Aabb3.init(Vec3.init(.{ -5, -5, -5 }), Vec3.init(.{ -3, -3, -3 }));
+    const s = Sphere.init(Vec3.init(3, 0, 0), 2);
+    const hit = Aabb3.init(Vec3.init(0, 0, 0), Vec3.init(2, 2, 2));
+    const miss = Aabb3.init(Vec3.init(-5, -5, -5), Vec3.init(-3, -3, -3));
     try std.testing.expect(s.intersectsAabb(hit));
     try std.testing.expect(!s.intersectsAabb(miss));
 }
 
 test "Sphere: intersectsRay hit" {
     const s = Sphere.init(Vec3.zero, 1);
-    const ray = Ray3.init(Vec3.init(.{ -5, 0, 0 }), Vec3.init(.{ 1, 0, 0 }));
+    const ray = Ray3.init(Vec3.init(-5, 0, 0), Vec3.init(1, 0, 0));
     const t = s.intersectsRay(ray) orelse return error.TestUnexpectedResult;
     try expectApproxScalar(t, 4);
 }
 
 test "Sphere: intersectsRay miss" {
     const s = Sphere.init(Vec3.zero, 1);
-    const ray = Ray3.init(Vec3.init(.{ -5, 5, 0 }), Vec3.init(.{ 1, 0, 0 }));
+    const ray = Ray3.init(Vec3.init(-5, 5, 0), Vec3.init(1, 0, 0));
     try std.testing.expect(s.intersectsRay(ray) == null);
 }
 
 test "Sphere: merge disjoint" {
-    const a = Sphere.init(Vec3.init(.{ 0, 0, 0 }), 1);
-    const b = Sphere.init(Vec3.init(.{ 10, 0, 0 }), 1);
+    const a = Sphere.init(Vec3.init(0, 0, 0), 1);
+    const b = Sphere.init(Vec3.init(10, 0, 0), 1);
     const m = a.merge(b);
     // Merged sphere should contain both
-    try std.testing.expect(m.contains(Vec3.init(.{ -1, 0, 0 })));
-    try std.testing.expect(m.contains(Vec3.init(.{ 11, 0, 0 })));
+    try std.testing.expect(m.contains(Vec3.init(-1, 0, 0)));
+    try std.testing.expect(m.contains(Vec3.init(11, 0, 0)));
     try expectApproxScalar(m.radius, 6);
     try expectApproxScalar(m.center.v[0], 5);
 }
 
 test "Sphere: merge contained" {
     const outer = Sphere.init(Vec3.zero, 10);
-    const inner = Sphere.init(Vec3.init(.{ 1, 0, 0 }), 2);
+    const inner = Sphere.init(Vec3.init(1, 0, 0), 2);
     const m = outer.merge(inner);
     // Should return the outer sphere unchanged
     try std.testing.expect(m.center.approxEqAbs(outer.center, test_eps));
@@ -163,14 +163,14 @@ test "Sphere: merge contained" {
 
 test "Circle: intersectsRay 2D" {
     const c = Circle.init(Vec2.zero, 1);
-    const ray = Ray2.init(Vec2.init(.{ -3, 0 }), Vec2.init(.{ 1, 0 }));
+    const ray = Ray2.init(Vec2.init(-3, 0), Vec2.init(1, 0));
     const t = c.intersectsRay(ray) orelse return error.TestUnexpectedResult;
     try expectApproxScalar(t, 2);
 }
 
 test "ray queries reject spheres behind the origin and preserve signed line parameters" {
-    const ray = Ray3.init(Vec3.zero, Vec3.init(.{ 2, 0, 0 }));
-    const shape = Sphere.init(Vec3.init(.{ -4, 0, 0 }), 1);
+    const ray = Ray3.init(Vec3.zero, Vec3.init(2, 0, 0));
+    const shape = Sphere.init(Vec3.init(-4, 0, 0), 1);
     try std.testing.expectEqual(null, shape.intersectRay(ray));
     try std.testing.expectEqual(null, shape.intersectRay(Ray3.init(Vec3.zero, Vec3.zero)));
     try std.testing.expectEqual(HitInterval(f32){ .entry = -2.5, .exit = -1.5 }, shape.intersectLine(ray).?);

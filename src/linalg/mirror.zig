@@ -20,8 +20,8 @@ pub fn Mirror2Type(comptime Scalar: type) type {
         /// A point on the mirror line. Defaults to the origin.
         origin: Vec2S = Vec2S.zero,
 
-        pub const acrossY = Self{ .normal = Vec2S.init(.{ 1, 0 }) };
-        pub const acrossX = Self{ .normal = Vec2S.init(.{ 0, 1 }) };
+        pub const acrossY = Self{ .normal = Vec2S.init(1, 0) };
+        pub const acrossX = Self{ .normal = Vec2S.init(0, 1) };
 
         /// Constructs a mirror through the origin. Requires a unit normal.
         pub fn fromNormal(normal: Vec2S) Self {
@@ -68,9 +68,9 @@ pub fn Mirror3Type(comptime Scalar: type) type {
         /// A point on the mirror plane. Defaults to the origin.
         origin: Vec3S = Vec3S.zero,
 
-        pub const acrossYZ = Self{ .normal = Vec3S.init(.{ 1, 0, 0 }) };
-        pub const acrossXZ = Self{ .normal = Vec3S.init(.{ 0, 1, 0 }) };
-        pub const acrossXY = Self{ .normal = Vec3S.init(.{ 0, 0, 1 }) };
+        pub const acrossYZ = Self{ .normal = Vec3S.init(1, 0, 0) };
+        pub const acrossXZ = Self{ .normal = Vec3S.init(0, 1, 0) };
+        pub const acrossXY = Self{ .normal = Vec3S.init(0, 0, 1) };
 
         /// Constructs a mirror through the origin. Requires a unit normal.
         pub fn fromNormal(normal: Vec3S) Self {
@@ -110,82 +110,82 @@ const eps_normal: f32 = @sqrt(math.floatEps(f32));
 
 test "Mirror2: acrossY reflects X" {
     const m = Mirror2.acrossY;
-    const result = m.applyPoint(Vec2.init(.{ 3, 4 }));
-    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ -3, 4 }), eps_normal));
+    const result = m.applyPoint(Vec2.init(3, 4));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(-3, 4), eps_normal));
 }
 
 test "Mirror2: acrossX reflects Y" {
     const m = Mirror2.acrossX;
-    const result = m.applyPoint(Vec2.init(.{ 3, 4 }));
-    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ 3, -4 }), eps_normal));
+    const result = m.applyPoint(Vec2.init(3, 4));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(3, -4), eps_normal));
 }
 
 test "Mirror2: offset origin" {
-    const m = Mirror2.fromPlane(Vec2.init(.{ 1, 0 }), Vec2.init(.{ 5, 0 }));
-    const result = m.applyPoint(Vec2.init(.{ 3, 7 }));
+    const m = Mirror2.fromPlane(Vec2.init(1, 0), Vec2.init(5, 0));
+    const result = m.applyPoint(Vec2.init(3, 7));
     // 3 is 2 left of X=5, reflected to X=7
-    try std.testing.expect(result.approxEqAbs(Vec2.init(.{ 7, 7 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec2.init(7, 7), eps_normal));
 }
 
 test "Mirror2: toVersor matches applyDir" {
     const s2: f32 = 1.0 / @sqrt(2.0);
-    const m = Mirror2.fromNormal(Vec2.init(.{ s2, s2 }));
+    const m = Mirror2.fromNormal(Vec2.init(s2, s2));
     const versor = m.toVersor();
-    const v = Vec2.init(.{ 1, 0 });
+    const v = Vec2.init(1, 0);
     try std.testing.expect(m.applyDir(v).approxEqAbs(versor.apply(v), eps_normal));
 }
 
 test "Mirror3: acrossYZ reflects X" {
     const m = Mirror3.acrossYZ;
-    const result = m.applyPoint(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -3, 4, 5 }), eps_normal));
+    const result = m.applyPoint(Vec3.init(3, 4, 5));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(-3, 4, 5), eps_normal));
 }
 
 test "Mirror3: acrossXZ reflects Y" {
     const m = Mirror3.acrossXZ;
-    const result = m.applyPoint(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, -4, 5 }), eps_normal));
+    const result = m.applyPoint(Vec3.init(3, 4, 5));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(3, -4, 5), eps_normal));
 }
 
 test "Mirror3: acrossXY reflects Z" {
     const m = Mirror3.acrossXY;
-    const result = m.applyPoint(Vec3.init(.{ 3, 4, 5 }));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 3, 4, -5 }), eps_normal));
+    const result = m.applyPoint(Vec3.init(3, 4, 5));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(3, 4, -5), eps_normal));
 }
 
 test "Mirror3: offset origin" {
     // Mirror at Y=5, normal = +Y
-    const m = Mirror3.fromPlane(Vec3.init(.{ 0, 1, 0 }), Vec3.init(.{ 0, 5, 0 }));
-    const result = m.applyPoint(Vec3.init(.{ 1, 3, 0 }));
+    const m = Mirror3.fromPlane(Vec3.init(0, 1, 0), Vec3.init(0, 5, 0));
+    const result = m.applyPoint(Vec3.init(1, 3, 0));
     // 3 is 2 below Y=5, so reflected to Y=7
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ 1, 7, 0 }), eps_normal));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(1, 7, 0), eps_normal));
 }
 
 test "Mirror3: applyDir ignores origin" {
-    const m = Mirror3.fromPlane(Vec3.init(.{ 1, 0, 0 }), Vec3.init(.{ 100, 0, 0 }));
-    const result = m.applyDir(Vec3.init(.{ 1, 0, 0 }));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(.{ -1, 0, 0 }), eps_normal));
+    const m = Mirror3.fromPlane(Vec3.init(1, 0, 0), Vec3.init(100, 0, 0));
+    const result = m.applyDir(Vec3.init(1, 0, 0));
+    try std.testing.expect(result.approxEqAbs(Vec3.init(-1, 0, 0), eps_normal));
 }
 
 test "Mirror3: double reflection is identity" {
-    const m = Mirror3.fromNormal(Vec3.init(.{ 0, 0, 1 }));
-    const v = Vec3.init(.{ 3, 4, 5 });
+    const m = Mirror3.fromNormal(Vec3.init(0, 0, 1));
+    const v = Vec3.init(3, 4, 5);
     const result = m.applyPoint(m.applyPoint(v));
     try std.testing.expect(result.approxEqAbs(v, eps_normal));
 }
 
 test "Mirror3: toVersor matches applyDir" {
     const s2: f32 = 1.0 / @sqrt(2.0);
-    const m = Mirror3.fromNormal(Vec3.init(.{ s2, s2, 0 }));
+    const m = Mirror3.fromNormal(Vec3.init(s2, s2, 0));
     const versor = m.toVersor();
-    const v = Vec3.init(.{ 1, 0, 0 });
+    const v = Vec3.init(1, 0, 0);
     try std.testing.expect(m.applyDir(v).approxEqAbs(versor.apply(v), eps_normal));
 }
 
 test "Mirror3: preserves length" {
     const s3: f32 = 1.0 / @sqrt(3.0);
-    const m = Mirror3.fromNormal(Vec3.init(.{ s3, s3, s3 }));
-    const v = Vec3.init(.{ 3, 4, 5 });
+    const m = Mirror3.fromNormal(Vec3.init(s3, s3, s3));
+    const v = Vec3.init(3, 4, 5);
     const reflected = m.applyDir(v);
     try std.testing.expect(@abs(v.len() - reflected.len()) <= eps_normal);
 }

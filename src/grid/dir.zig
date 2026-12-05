@@ -81,10 +81,10 @@ pub const Dir4 = enum(u2) {
     /// Unit step in this direction as a 2D integer vector.
     pub fn forward(self: Dir4) Vec2i {
         return switch (self) {
-            .north => Vec2i.init(.{ 0, 1 }),
-            .east => Vec2i.init(.{ 1, 0 }),
-            .south => Vec2i.init(.{ 0, -1 }),
-            .west => Vec2i.init(.{ -1, 0 }),
+            .north => Vec2i.init(0, 1),
+            .east => Vec2i.init(1, 0),
+            .south => Vec2i.init(0, -1),
+            .west => Vec2i.init(-1, 0),
         };
     }
 
@@ -167,14 +167,14 @@ pub const Dir8 = enum(u3) {
     /// Diagonal steps have magnitude (1,1), not normalized.
     pub fn forward(self: Dir8) Vec2i {
         return switch (self) {
-            .north => Vec2i.init(.{ 0, 1 }),
-            .north_east => Vec2i.init(.{ 1, 1 }),
-            .east => Vec2i.init(.{ 1, 0 }),
-            .south_east => Vec2i.init(.{ 1, -1 }),
-            .south => Vec2i.init(.{ 0, -1 }),
-            .south_west => Vec2i.init(.{ -1, -1 }),
-            .west => Vec2i.init(.{ -1, 0 }),
-            .north_west => Vec2i.init(.{ -1, 1 }),
+            .north => Vec2i.init(0, 1),
+            .north_east => Vec2i.init(1, 1),
+            .east => Vec2i.init(1, 0),
+            .south_east => Vec2i.init(1, -1),
+            .south => Vec2i.init(0, -1),
+            .south_west => Vec2i.init(-1, -1),
+            .west => Vec2i.init(-1, 0),
+            .north_west => Vec2i.init(-1, 1),
         };
     }
 
@@ -283,12 +283,12 @@ pub const Dir6 = enum(u3) {
     /// Unit step in this direction as a 3D integer vector.
     pub fn forward(self: Dir6) Vec3i {
         return switch (self) {
-            .north => Vec3i.init(.{ 0, 0, 1 }),
-            .east => Vec3i.init(.{ 1, 0, 0 }),
-            .south => Vec3i.init(.{ 0, 0, -1 }),
-            .west => Vec3i.init(.{ -1, 0, 0 }),
-            .up => Vec3i.init(.{ 0, 1, 0 }),
-            .down => Vec3i.init(.{ 0, -1, 0 }),
+            .north => Vec3i.init(0, 0, 1),
+            .east => Vec3i.init(1, 0, 0),
+            .south => Vec3i.init(0, 0, -1),
+            .west => Vec3i.init(-1, 0, 0),
+            .up => Vec3i.init(0, 1, 0),
+            .down => Vec3i.init(0, -1, 0),
         };
     }
 
@@ -403,43 +403,43 @@ pub const Dir26 = enum(u5) {
         // (x, y, z) where +X=east, +Y=up, +Z=north
         return switch (self) {
             // Faces
-            .north => Vec3i.init(.{ 0, 0, 1 }),
-            .east => Vec3i.init(.{ 1, 0, 0 }),
-            .south => Vec3i.init(.{ 0, 0, -1 }),
-            .west => Vec3i.init(.{ -1, 0, 0 }),
-            .up => Vec3i.init(.{ 0, 1, 0 }),
-            .down => Vec3i.init(.{ 0, -1, 0 }),
+            .north => Vec3i.init(0, 0, 1),
+            .east => Vec3i.init(1, 0, 0),
+            .south => Vec3i.init(0, 0, -1),
+            .west => Vec3i.init(-1, 0, 0),
+            .up => Vec3i.init(0, 1, 0),
+            .down => Vec3i.init(0, -1, 0),
 
             // Edges
-            .north_east => Vec3i.init(.{ 1, 0, 1 }),
-            .south_east => Vec3i.init(.{ 1, 0, -1 }),
-            .south_west => Vec3i.init(.{ -1, 0, -1 }),
-            .north_west => Vec3i.init(.{ -1, 0, 1 }),
-            .up_north => Vec3i.init(.{ 0, 1, 1 }),
-            .up_east => Vec3i.init(.{ 1, 1, 0 }),
-            .up_south => Vec3i.init(.{ 0, 1, -1 }),
-            .up_west => Vec3i.init(.{ -1, 1, 0 }),
-            .down_north => Vec3i.init(.{ 0, -1, 1 }),
-            .down_east => Vec3i.init(.{ 1, -1, 0 }),
-            .down_south => Vec3i.init(.{ 0, -1, -1 }),
-            .down_west => Vec3i.init(.{ -1, -1, 0 }),
+            .north_east => Vec3i.init(1, 0, 1),
+            .south_east => Vec3i.init(1, 0, -1),
+            .south_west => Vec3i.init(-1, 0, -1),
+            .north_west => Vec3i.init(-1, 0, 1),
+            .up_north => Vec3i.init(0, 1, 1),
+            .up_east => Vec3i.init(1, 1, 0),
+            .up_south => Vec3i.init(0, 1, -1),
+            .up_west => Vec3i.init(-1, 1, 0),
+            .down_north => Vec3i.init(0, -1, 1),
+            .down_east => Vec3i.init(1, -1, 0),
+            .down_south => Vec3i.init(0, -1, -1),
+            .down_west => Vec3i.init(-1, -1, 0),
 
             // Vertices
-            .up_north_east => Vec3i.init(.{ 1, 1, 1 }),
-            .up_south_east => Vec3i.init(.{ 1, 1, -1 }),
-            .up_south_west => Vec3i.init(.{ -1, 1, -1 }),
-            .up_north_west => Vec3i.init(.{ -1, 1, 1 }),
-            .down_north_east => Vec3i.init(.{ 1, -1, 1 }),
-            .down_south_east => Vec3i.init(.{ 1, -1, -1 }),
-            .down_south_west => Vec3i.init(.{ -1, -1, -1 }),
-            .down_north_west => Vec3i.init(.{ -1, -1, 1 }),
+            .up_north_east => Vec3i.init(1, 1, 1),
+            .up_south_east => Vec3i.init(1, 1, -1),
+            .up_south_west => Vec3i.init(-1, 1, -1),
+            .up_north_west => Vec3i.init(-1, 1, 1),
+            .down_north_east => Vec3i.init(1, -1, 1),
+            .down_south_east => Vec3i.init(1, -1, -1),
+            .down_south_west => Vec3i.init(-1, -1, -1),
+            .down_north_west => Vec3i.init(-1, -1, 1),
         };
     }
 
     /// The direction facing the opposite way.
     pub fn opposite(self: Dir26) Dir26 {
         const f = self.forward();
-        return fromOffset(Vec3i.init(.{ 0, 0, 0 }).sub(f)).?;
+        return fromOffset(Vec3i.init(0, 0, 0).sub(f)).?;
     }
 
     /// Whether this is a face (6), edge (12), or vertex (8) direction.
@@ -969,9 +969,9 @@ test "Dir26 fromOffset round-trip" {
         try testing.expectEqual(d, Dir26.fromOffset(d.forward()).?);
     }
     // Zero offset returns null
-    try testing.expect(Dir26.fromOffset(Vec3i.init(.{ 0, 0, 0 })) == null);
+    try testing.expect(Dir26.fromOffset(Vec3i.init(0, 0, 0)) == null);
     // Out-of-range offset returns null
-    try testing.expect(Dir26.fromOffset(Vec3i.init(.{ 2, 0, 0 })) == null);
+    try testing.expect(Dir26.fromOffset(Vec3i.init(2, 0, 0)) == null);
 }
 
 test "Dir26 toDir6 returns null for edges and vertices" {

@@ -23,9 +23,57 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
         /// The one vector (all components one).
         pub const one = Self{ .v = @splat(1) };
 
-        /// Constructs a vector from a fixed-size array of `n` scalars.
-        pub inline fn init(vals: [n]Scalar) Self {
-            return .{ .v = vals };
+        /// Constructs a vector from its components. Dimensions above four take an array.
+        pub const init = switch (n) {
+            1 => init1,
+            2 => init2,
+            3 => init3,
+            4 => init4,
+            else => fromArray,
+        };
+
+        fn init1(x: Scalar) Self {
+            return .{ .v = .{x} };
+        }
+
+        fn init2(x: Scalar, y: Scalar) Self {
+            return .{ .v = .{ x, y } };
+        }
+
+        fn init3(x: Scalar, y: Scalar, z: Scalar) Self {
+            return .{ .v = .{ x, y, z } };
+        }
+
+        fn init4(x: Scalar, y: Scalar, z: Scalar, w: Scalar) Self {
+            return .{ .v = .{ x, y, z, w } };
+        }
+
+        /// Constructs a vector from an array of components.
+        pub inline fn fromArray(values: [n]Scalar) Self {
+            return .{ .v = values };
+        }
+
+        /// Returns the components in axis order.
+        pub inline fn toArray(self: Self) [n]Scalar {
+            return self.v;
+        }
+
+        /// Constructs a vector from a Zig SIMD vector.
+        pub inline fn fromSimd(values: @Vector(n, Scalar)) Self {
+            return .{ .v = values };
+        }
+
+        /// Returns the components as a Zig SIMD vector.
+        pub inline fn toSimd(self: Self) @Vector(n, Scalar) {
+            return self.v;
+        }
+
+        /// Returns the unit vector for a zero-based axis. Asserts that `axis < n`.
+        pub inline fn unit(axis: usize) Self {
+            std.debug.assert(axis < n);
+            var components: [n]Scalar = @splat(0);
+            components[axis] = 1;
+            return fromArray(components);
         }
 
         /// Constructs a vector with every component set to `val`.
@@ -141,6 +189,20 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             return @reduce(.Add, a.v * a.v);
         }
 
+        /// Returns the Euclidean distance. Requires a floating-point scalar.
+        pub inline fn dist(a: Self, b: Self) Scalar {
+            if (!is_float) @compileError("dist requires a float scalar");
+            return @sqrt(a.distSqr(b));
+        }
+
+        /// Returns the squared Euclidean distance. Integer results must fit in `Scalar`.
+        pub inline fn distSqr(a: Self, b: Self) Scalar {
+            if (@typeInfo(Scalar) == .int and @typeInfo(Scalar).int.signedness == .unsigned) {
+                return a.max(b).sub(a.min(b)).lenSqr();
+            }
+            return a.sub(b).lenSqr();
+        }
+
         /// Returns the smallest component.
         pub inline fn minElement(a: Self) Scalar {
             return @reduce(.Min, a.v);
@@ -247,39 +309,39 @@ const Vec3 = VecType(3, f32);
 const Vec3i = VecType(3, i32);
 
 test "Vec2: arithmetic" {
-    const a = Vec2.init(.{ 1, 2 });
-    const b = Vec2.init(.{ 3, 4 });
+    const a = Vec2.init(1, 2);
+    const b = Vec2.init(3, 4);
 
-    try std.testing.expect(a.add(b).approxEqAbs(Vec2.init(.{ 4, 6 }), 0));
-    try std.testing.expect(a.sub(b).approxEqAbs(Vec2.init(.{ -2, -2 }), 0));
-    try std.testing.expect(a.mul(b).approxEqAbs(Vec2.init(.{ 3, 8 }), 0));
-    try std.testing.expect(a.scale(2).approxEqAbs(Vec2.init(.{ 2, 4 }), 0));
-    try std.testing.expect(a.neg().approxEqAbs(Vec2.init(.{ -1, -2 }), 0));
+    try std.testing.expect(a.add(b).approxEqAbs(Vec2.init(4, 6), 0));
+    try std.testing.expect(a.sub(b).approxEqAbs(Vec2.init(-2, -2), 0));
+    try std.testing.expect(a.mul(b).approxEqAbs(Vec2.init(3, 8), 0));
+    try std.testing.expect(a.scale(2).approxEqAbs(Vec2.init(2, 4), 0));
+    try std.testing.expect(a.neg().approxEqAbs(Vec2.init(-1, -2), 0));
 }
 
 test "Vec3: arithmetic" {
-    const a = Vec3.init(.{ 1, 2, 3 });
-    const b = Vec3.init(.{ 4, 5, 6 });
+    const a = Vec3.init(1, 2, 3);
+    const b = Vec3.init(4, 5, 6);
 
-    try std.testing.expect(a.add(b).approxEqAbs(Vec3.init(.{ 5, 7, 9 }), 0));
-    try std.testing.expect(a.sub(b).approxEqAbs(Vec3.init(.{ -3, -3, -3 }), 0));
+    try std.testing.expect(a.add(b).approxEqAbs(Vec3.init(5, 7, 9), 0));
+    try std.testing.expect(a.sub(b).approxEqAbs(Vec3.init(-3, -3, -3), 0));
     try std.testing.expect(a.scale(-1).approxEqAbs(a.neg(), 0));
 }
 
 test "Vec: dot product" {
-    const a = Vec3.init(.{ 1, 2, 3 });
-    const b = Vec3.init(.{ 4, 5, 6 });
+    const a = Vec3.init(1, 2, 3);
+    const b = Vec3.init(4, 5, 6);
     // 1*4 + 2*5 + 3*6 = 32
     try std.testing.expectEqual(@as(f32, 32), a.dot(b));
 
     // Perpendicular vectors have dot = 0
-    const x = Vec2.init(.{ 1, 0 });
-    const y = Vec2.init(.{ 0, 1 });
+    const x = Vec2.init(1, 0);
+    const y = Vec2.init(0, 1);
     try std.testing.expectEqual(@as(f32, 0), x.dot(y));
 }
 
 test "Vec: length and normalize" {
-    const v = Vec3.init(.{ 3, 4, 0 });
+    const v = Vec3.init(3, 4, 0);
     try std.testing.expectEqual(@as(f32, 25), v.lenSqr());
     try std.testing.expectEqual(@as(f32, 5), v.len());
 
@@ -291,66 +353,66 @@ test "Vec: length and normalize" {
 }
 
 test "Vec: lerp" {
-    const a = Vec3.init(.{ 0, 0, 0 });
-    const b = Vec3.init(.{ 10, 20, 30 });
+    const a = Vec3.init(0, 0, 0);
+    const b = Vec3.init(10, 20, 30);
 
     try std.testing.expect(a.lerp(b, 0).approxEqAbs(a, 0));
     try std.testing.expect(a.lerp(b, 1).approxEqAbs(b, 0));
-    try std.testing.expect(a.lerp(b, 0.5).approxEqAbs(Vec3.init(.{ 5, 10, 15 }), 0));
+    try std.testing.expect(a.lerp(b, 0.5).approxEqAbs(Vec3.init(5, 10, 15), 0));
 }
 
 test "Vec: project" {
-    const v = Vec2.init(.{ 3, 4 });
-    const onto = Vec2.init(.{ 1, 0 });
+    const v = Vec2.init(3, 4);
+    const onto = Vec2.init(1, 0);
     const proj = v.project(onto);
-    try std.testing.expect(proj.approxEqAbs(Vec2.init(.{ 3, 0 }), 0));
+    try std.testing.expect(proj.approxEqAbs(Vec2.init(3, 0), 0));
 }
 
 test "Vec: per-component operations" {
-    const v = Vec3.init(.{ -3, 0, 5 });
-    try std.testing.expect(v.abs().approxEqAbs(Vec3.init(.{ 3, 0, 5 }), 0));
-    try std.testing.expect(v.sign().approxEqAbs(Vec3.init(.{ -1, 0, 1 }), 0));
+    const v = Vec3.init(-3, 0, 5);
+    try std.testing.expect(v.abs().approxEqAbs(Vec3.init(3, 0, 5), 0));
+    try std.testing.expect(v.sign().approxEqAbs(Vec3.init(-1, 0, 1), 0));
 
-    const a = Vec3.init(.{ 1, 5, 3 });
-    const b = Vec3.init(.{ 4, 2, 6 });
-    try std.testing.expect(a.min(b).approxEqAbs(Vec3.init(.{ 1, 2, 3 }), 0));
-    try std.testing.expect(a.max(b).approxEqAbs(Vec3.init(.{ 4, 5, 6 }), 0));
+    const a = Vec3.init(1, 5, 3);
+    const b = Vec3.init(4, 2, 6);
+    try std.testing.expect(a.min(b).approxEqAbs(Vec3.init(1, 2, 3), 0));
+    try std.testing.expect(a.max(b).approxEqAbs(Vec3.init(4, 5, 6), 0));
 }
 
 test "Vec: reductions" {
-    const v = Vec3.init(.{ 1, 5, 3 });
+    const v = Vec3.init(1, 5, 3);
     try std.testing.expectEqual(@as(f32, 1), v.minElement());
     try std.testing.expectEqual(@as(f32, 5), v.maxElement());
 }
 
 test "Vec: floor, ceil, round" {
-    const v = Vec2.init(.{ 1.3, -2.7 });
-    try std.testing.expect(v.floor().approxEqAbs(Vec2.init(.{ 1, -3 }), 0));
-    try std.testing.expect(v.ceil().approxEqAbs(Vec2.init(.{ 2, -2 }), 0));
-    try std.testing.expect(v.round().approxEqAbs(Vec2.init(.{ 1, -3 }), 0));
+    const v = Vec2.init(1.3, -2.7);
+    try std.testing.expect(v.floor().approxEqAbs(Vec2.init(1, -3), 0));
+    try std.testing.expect(v.ceil().approxEqAbs(Vec2.init(2, -2), 0));
+    try std.testing.expect(v.round().approxEqAbs(Vec2.init(1, -3), 0));
 }
 
 test "Vec2: perp and angle" {
-    const v = Vec2.init(.{ 1, 0 });
-    try std.testing.expect(v.perp().approxEqAbs(Vec2.init(.{ 0, 1 }), 0));
+    const v = Vec2.init(1, 0);
+    try std.testing.expect(v.perp().approxEqAbs(Vec2.init(0, 1), 0));
     try std.testing.expectEqual(@as(f32, 0), v.angle());
 
     const eps = @sqrt(math.floatEps(f32));
-    const up = Vec2.init(.{ 0, 1 });
+    const up = Vec2.init(0, 1);
     try std.testing.expect(@abs(up.angle() - math.pi / 2.0) < eps);
 }
 
 test "Vec2: 2D cross product" {
-    const a = Vec2.init(.{ 1, 0 });
-    const b = Vec2.init(.{ 0, 1 });
+    const a = Vec2.init(1, 0);
+    const b = Vec2.init(0, 1);
     try std.testing.expectEqual(@as(f32, 1), a.cross(b));
     try std.testing.expectEqual(@as(f32, -1), b.cross(a));
 }
 
 test "Vec3: 3D cross product" {
-    const x = Vec3.init(.{ 1, 0, 0 });
-    const y = Vec3.init(.{ 0, 1, 0 });
-    const z = Vec3.init(.{ 0, 0, 1 });
+    const x = Vec3.init(1, 0, 0);
+    const y = Vec3.init(0, 1, 0);
+    const z = Vec3.init(0, 0, 1);
 
     try std.testing.expect(x.cross(y).approxEqAbs(z, 0));
     try std.testing.expect(y.cross(z).approxEqAbs(x, 0));
@@ -361,18 +423,18 @@ test "Vec3: 3D cross product" {
 }
 
 test "Vec: integer operations" {
-    const a = Vec3i.init(.{ 1, 2, 3 });
-    const b = Vec3i.init(.{ 4, 5, 6 });
+    const a = Vec3i.init(1, 2, 3);
+    const b = Vec3i.init(4, 5, 6);
 
-    try std.testing.expect(a.add(b).eql(Vec3i.init(.{ 5, 7, 9 })));
-    try std.testing.expect(a.mul(b).eql(Vec3i.init(.{ 4, 10, 18 })));
+    try std.testing.expect(a.add(b).eql(Vec3i.init(5, 7, 9)));
+    try std.testing.expect(a.mul(b).eql(Vec3i.init(4, 10, 18)));
     try std.testing.expectEqual(@as(i32, 32), a.dot(b));
 }
 
 test "Vec: constants" {
-    try std.testing.expect(Vec3.zero.approxEqAbs(Vec3.init(.{ 0, 0, 0 }), 0));
-    try std.testing.expect(Vec3.one.approxEqAbs(Vec3.init(.{ 1, 1, 1 }), 0));
-    try std.testing.expect(Vec3.splat(7).approxEqAbs(Vec3.init(.{ 7, 7, 7 }), 0));
+    try std.testing.expect(Vec3.zero.approxEqAbs(Vec3.init(0, 0, 0), 0));
+    try std.testing.expect(Vec3.one.approxEqAbs(Vec3.init(1, 1, 1), 0));
+    try std.testing.expect(Vec3.splat(7).approxEqAbs(Vec3.init(7, 7, 7), 0));
 }
 
 test "checked normalization handles large input and rejects zero" {
@@ -382,19 +444,46 @@ test "checked normalization handles large input and rejects zero" {
 }
 
 test "numeric equality uses a separate tolerance" {
-    const a = Vec2.init(.{ 1, 2 });
-    const b = Vec2.init(.{ 1.01, 2 });
+    const a = Vec2.init(1, 2);
+    const b = Vec2.init(1.01, 2);
     try std.testing.expect(!a.eql(b));
     try std.testing.expect(a.approxEqAbs(b, 0.02));
 }
 
 test "unsigned vector sign has zero and positive lanes" {
     const U = VecType(2, u32);
-    try std.testing.expect(U.init(.{ 0, 7 }).sign().eql(U.init(.{ 0, 1 })));
+    try std.testing.expect(U.init(0, 7).sign().eql(U.init(0, 1)));
 }
 
 test "signed vector magnitudes fit unsigned lanes at minimum signed value" {
-    const signed = VecType(2, i32).init(.{ math.minInt(i32), -3 });
-    const expected = VecType(2, u32).init(.{ 1 << 31, 3 });
+    const signed = VecType(2, i32).init(math.minInt(i32), -3);
+    const expected = VecType(2, u32).init(1 << 31, 3);
     try std.testing.expect(signed.abs().eql(expected));
+}
+
+test "component and array constructors agree across dimensions" {
+    const V1 = VecType(1, i32);
+    const V4 = VecType(4, u32);
+    const V5 = VecType(5, f64);
+    try std.testing.expectEqual([1]i32{7}, V1.init(7).toArray());
+    try std.testing.expectEqual([2]f32{ 2, 3 }, Vec2.init(2, 3).toArray());
+    try std.testing.expectEqual([3]f32{ 2, 3, 5 }, Vec3.init(2, 3, 5).toArray());
+    try std.testing.expectEqual([4]u32{ 2, 3, 5, 7 }, V4.init(2, 3, 5, 7).toArray());
+    const values: [5]f64 = .{ 2, 3, 5, 7, 11 };
+    try std.testing.expect(V5.init(values).eql(V5.fromArray(values)));
+    try std.testing.expect(V5.fromSimd(V5.fromArray(values).toSimd()).eql(V5.fromArray(values)));
+}
+
+test "unit axes and Euclidean distance" {
+    try std.testing.expect(Vec3.unit(0).eql(Vec3.init(1, 0, 0)));
+    try std.testing.expect(Vec3.unit(1).eql(Vec3.init(0, 1, 0)));
+    const V5 = VecType(5, f32);
+    try std.testing.expectEqual([5]f32{ 0, 0, 0, 0, 1 }, V5.unit(4).toArray());
+    const a = Vec3.init(1, 2, 3);
+    const b = Vec3.init(4, -2, 3);
+    try std.testing.expectEqual(25, a.distSqr(b));
+    try std.testing.expectEqual(5, b.dist(a));
+    try std.testing.expectEqual(0, a.dist(a));
+    const U = VecType(2, u32);
+    try std.testing.expectEqual(25, U.init(1, 5).distSqr(U.init(4, 1)));
 }

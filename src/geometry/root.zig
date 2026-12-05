@@ -3,6 +3,9 @@
 //! Each type takes a dimension and a scalar type. Rays, segments, and boxes
 //! can use integer coordinates. Operations with float-specific requirements
 //! document them at the declaration. Spheres require float coordinates.
+//!
+//! Solid `intersectRay` queries return the interval on the forward ray.
+//! Use `intersectLine` for signed entry and exit parameters.
 
 pub const HitInterval = @import("hit_interval.zig").HitInterval;
 pub const RayType = @import("ray.zig").RayType;
