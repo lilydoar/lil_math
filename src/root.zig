@@ -21,7 +21,8 @@ pub const Mat4 = linalg.Mat4;
 
 pub const Rot2 = linalg.Rot2;
 pub const Rot3 = linalg.Rot3;
-pub const Transform = linalg.Transform;
+pub const Transform2 = linalg.Transform2;
+pub const Transform3 = linalg.Transform3;
 
 pub const Ray2 = geometry.Ray2;
 pub const Ray3 = geometry.Ray3;

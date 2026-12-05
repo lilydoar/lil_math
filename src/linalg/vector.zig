@@ -68,7 +68,9 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
             return self.v;
         }
 
-        /// Returns the unit vector for a zero-based axis. Asserts that `axis < n`.
+        /// Returns the unit vector for a zero-based axis.
+        /// Asserts `axis < n`; the check is compiled out in release builds,
+        /// so callers must pass a constant or otherwise valid axis.
         pub inline fn unit(axis: usize) Self {
             std.debug.assert(axis < n);
             var components: [n]Scalar = @splat(0);
@@ -119,8 +121,8 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
         }
 
         /// Compares each component using the absolute tolerance.
-        pub fn approxEqAbs(a: Self, b: Self, tolerance: Scalar) bool {
-            if (!is_float) @compileError("approxEqAbs requires a float scalar");
+        pub fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            if (!is_float) @compileError("approxEql requires a float scalar");
             for (@as([n]Scalar, a.v), @as([n]Scalar, b.v)) |x, y| {
                 if (!math.approxEqAbs(Scalar, x, y, tolerance)) return false;
             }
@@ -222,21 +224,36 @@ pub fn VecType(comptime n: comptime_int, comptime Scalar: type) type {
         }.f else @compileError("len() requires a float scalar type");
 
         /// Returns a unit vector, or zero when the input cannot be normalized.
+        ///
+        /// Takes the direct `1 / length` path when the squared length is
+        /// finite, and otherwise rescales by the largest magnitude first.
         pub fn normalize(a: Self) Self {
-            return a.normalizeChecked() orelse .zero;
-        }
-
-        /// Returns a unit vector, or null for zero or non-finite inputs.
-        pub fn normalizeChecked(a: Self) ?Self {
             if (!is_float) @compileError("normalize requires a float scalar");
+            const len_sq = @reduce(.Add, a.v * a.v);
+            // A finite positive squared length always has a finite inverse
+            // root, so the reciprocal needs no second check.
+            if (len_sq > 0 and math.isFinite(len_sq)) {
+                const inv_len = 1.0 / @sqrt(len_sq);
+                return .{ .v = a.v * @as(@Vector(n, Scalar), @splat(inv_len)) };
+            }
             const magnitudes = @abs(a.v);
             const largest = @reduce(.Max, magnitudes);
-            if (!(largest > 0) or !math.isFinite(largest)) return null;
+            if (!(largest > 0) or !math.isFinite(largest)) return .zero;
             const scaled: Self = .{ .v = a.v / @as(@Vector(n, Scalar), @splat(largest)) };
             const length = scaled.len();
-            if (!math.isFinite(length)) return null;
+            if (!math.isFinite(length)) return .zero;
             return .{ .v = scaled.v / @as(@Vector(n, Scalar), @splat(length)) };
         }
+
+        /// Returns a unit vector without overflow, underflow, or zero-length
+        /// guards. Prefer `normalize` unless the input is known to be safe.
+        /// Only available for float scalar types.
+        pub const normalizeUnchecked = if (is_float) struct {
+            fn f(a: Self) Self {
+                const inv_len = 1.0 / @sqrt(@reduce(.Add, a.v * a.v));
+                return .{ .v = a.v * @as(@Vector(n, Scalar), @splat(inv_len)) };
+            }
+        }.f else @compileError("normalizeUnchecked() requires a float scalar type");
 
         /// Linearly interpolates from `a` to `b` as `t` goes from 0 to 1.
         /// Values outside `[0, 1]` extrapolate. At 0 and 1 returns the corresponding endpoint.
@@ -312,20 +329,20 @@ test "Vec2: arithmetic" {
     const a = Vec2.init(1, 2);
     const b = Vec2.init(3, 4);
 
-    try std.testing.expect(a.add(b).approxEqAbs(Vec2.init(4, 6), 0));
-    try std.testing.expect(a.sub(b).approxEqAbs(Vec2.init(-2, -2), 0));
-    try std.testing.expect(a.mul(b).approxEqAbs(Vec2.init(3, 8), 0));
-    try std.testing.expect(a.scale(2).approxEqAbs(Vec2.init(2, 4), 0));
-    try std.testing.expect(a.neg().approxEqAbs(Vec2.init(-1, -2), 0));
+    try std.testing.expect(a.add(b).approxEql(Vec2.init(4, 6), 0));
+    try std.testing.expect(a.sub(b).approxEql(Vec2.init(-2, -2), 0));
+    try std.testing.expect(a.mul(b).approxEql(Vec2.init(3, 8), 0));
+    try std.testing.expect(a.scale(2).approxEql(Vec2.init(2, 4), 0));
+    try std.testing.expect(a.neg().approxEql(Vec2.init(-1, -2), 0));
 }
 
 test "Vec3: arithmetic" {
     const a = Vec3.init(1, 2, 3);
     const b = Vec3.init(4, 5, 6);
 
-    try std.testing.expect(a.add(b).approxEqAbs(Vec3.init(5, 7, 9), 0));
-    try std.testing.expect(a.sub(b).approxEqAbs(Vec3.init(-3, -3, -3), 0));
-    try std.testing.expect(a.scale(-1).approxEqAbs(a.neg(), 0));
+    try std.testing.expect(a.add(b).approxEql(Vec3.init(5, 7, 9), 0));
+    try std.testing.expect(a.sub(b).approxEql(Vec3.init(-3, -3, -3), 0));
+    try std.testing.expect(a.scale(-1).approxEql(a.neg(), 0));
 }
 
 test "Vec: dot product" {
@@ -356,27 +373,27 @@ test "Vec: lerp" {
     const a = Vec3.init(0, 0, 0);
     const b = Vec3.init(10, 20, 30);
 
-    try std.testing.expect(a.lerp(b, 0).approxEqAbs(a, 0));
-    try std.testing.expect(a.lerp(b, 1).approxEqAbs(b, 0));
-    try std.testing.expect(a.lerp(b, 0.5).approxEqAbs(Vec3.init(5, 10, 15), 0));
+    try std.testing.expect(a.lerp(b, 0).approxEql(a, 0));
+    try std.testing.expect(a.lerp(b, 1).approxEql(b, 0));
+    try std.testing.expect(a.lerp(b, 0.5).approxEql(Vec3.init(5, 10, 15), 0));
 }
 
 test "Vec: project" {
     const v = Vec2.init(3, 4);
     const onto = Vec2.init(1, 0);
     const proj = v.project(onto);
-    try std.testing.expect(proj.approxEqAbs(Vec2.init(3, 0), 0));
+    try std.testing.expect(proj.approxEql(Vec2.init(3, 0), 0));
 }
 
 test "Vec: per-component operations" {
     const v = Vec3.init(-3, 0, 5);
-    try std.testing.expect(v.abs().approxEqAbs(Vec3.init(3, 0, 5), 0));
-    try std.testing.expect(v.sign().approxEqAbs(Vec3.init(-1, 0, 1), 0));
+    try std.testing.expect(v.abs().approxEql(Vec3.init(3, 0, 5), 0));
+    try std.testing.expect(v.sign().approxEql(Vec3.init(-1, 0, 1), 0));
 
     const a = Vec3.init(1, 5, 3);
     const b = Vec3.init(4, 2, 6);
-    try std.testing.expect(a.min(b).approxEqAbs(Vec3.init(1, 2, 3), 0));
-    try std.testing.expect(a.max(b).approxEqAbs(Vec3.init(4, 5, 6), 0));
+    try std.testing.expect(a.min(b).approxEql(Vec3.init(1, 2, 3), 0));
+    try std.testing.expect(a.max(b).approxEql(Vec3.init(4, 5, 6), 0));
 }
 
 test "Vec: reductions" {
@@ -387,14 +404,14 @@ test "Vec: reductions" {
 
 test "Vec: floor, ceil, round" {
     const v = Vec2.init(1.3, -2.7);
-    try std.testing.expect(v.floor().approxEqAbs(Vec2.init(1, -3), 0));
-    try std.testing.expect(v.ceil().approxEqAbs(Vec2.init(2, -2), 0));
-    try std.testing.expect(v.round().approxEqAbs(Vec2.init(1, -3), 0));
+    try std.testing.expect(v.floor().approxEql(Vec2.init(1, -3), 0));
+    try std.testing.expect(v.ceil().approxEql(Vec2.init(2, -2), 0));
+    try std.testing.expect(v.round().approxEql(Vec2.init(1, -3), 0));
 }
 
 test "Vec2: perp and angle" {
     const v = Vec2.init(1, 0);
-    try std.testing.expect(v.perp().approxEqAbs(Vec2.init(0, 1), 0));
+    try std.testing.expect(v.perp().approxEql(Vec2.init(0, 1), 0));
     try std.testing.expectEqual(@as(f32, 0), v.angle());
 
     const eps = @sqrt(math.floatEps(f32));
@@ -414,12 +431,12 @@ test "Vec3: 3D cross product" {
     const y = Vec3.init(0, 1, 0);
     const z = Vec3.init(0, 0, 1);
 
-    try std.testing.expect(x.cross(y).approxEqAbs(z, 0));
-    try std.testing.expect(y.cross(z).approxEqAbs(x, 0));
-    try std.testing.expect(z.cross(x).approxEqAbs(y, 0));
+    try std.testing.expect(x.cross(y).approxEql(z, 0));
+    try std.testing.expect(y.cross(z).approxEql(x, 0));
+    try std.testing.expect(z.cross(x).approxEql(y, 0));
 
     // Anti-commutativity
-    try std.testing.expect(y.cross(x).approxEqAbs(z.neg(), 0));
+    try std.testing.expect(y.cross(x).approxEql(z.neg(), 0));
 }
 
 test "Vec: integer operations" {
@@ -432,22 +449,31 @@ test "Vec: integer operations" {
 }
 
 test "Vec: constants" {
-    try std.testing.expect(Vec3.zero.approxEqAbs(Vec3.init(0, 0, 0), 0));
-    try std.testing.expect(Vec3.one.approxEqAbs(Vec3.init(1, 1, 1), 0));
-    try std.testing.expect(Vec3.splat(7).approxEqAbs(Vec3.init(7, 7, 7), 0));
+    try std.testing.expect(Vec3.zero.approxEql(Vec3.init(0, 0, 0), 0));
+    try std.testing.expect(Vec3.one.approxEql(Vec3.init(1, 1, 1), 0));
+    try std.testing.expect(Vec3.splat(7).approxEql(Vec3.init(7, 7, 7), 0));
 }
 
-test "checked normalization handles large input and rejects zero" {
+test "normalization handles large input and falls back for zero" {
     const large = Vec3.splat(1.0e30);
-    try std.testing.expectApproxEqAbs(@as(f32, 1), large.normalizeChecked().?.len(), 1e-6);
-    try std.testing.expectEqual(null, Vec3.zero.normalizeChecked());
+    try std.testing.expectApproxEqAbs(@as(f32, 1), large.normalize().len(), 1e-6);
+    try std.testing.expect(Vec3.zero.normalize().eql(Vec3.zero));
+    try std.testing.expect(Vec3.splat(math.nan(f32)).normalize().eql(Vec3.zero));
+}
+
+test "normalize is safe by default and normalizeUnchecked skips the guard" {
+    const large = Vec3.splat(1.0e30);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), large.normalize().len(), 1e-6);
+    try std.testing.expect(Vec3.zero.normalize().eql(Vec3.zero));
+    try std.testing.expect(Vec3.init(3, 4, 0).normalize().approxEql(Vec3.init(0.6, 0.8, 0), 1e-6));
+    try std.testing.expect(Vec3.init(3, 4, 0).normalizeUnchecked().approxEql(Vec3.init(0.6, 0.8, 0), 1e-6));
 }
 
 test "numeric equality uses a separate tolerance" {
     const a = Vec2.init(1, 2);
     const b = Vec2.init(1.01, 2);
     try std.testing.expect(!a.eql(b));
-    try std.testing.expect(a.approxEqAbs(b, 0.02));
+    try std.testing.expect(a.approxEql(b, 0.02));
 }
 
 test "unsigned vector sign has zero and positive lanes" {

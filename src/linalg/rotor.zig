@@ -1,8 +1,8 @@
 const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
-const VecType = @import("vec.zig").VecType;
-const MatType = @import("mat.zig").MatType;
+const VecType = @import("vector.zig").VecType;
+const MatType = @import("matrix.zig").MatType;
 
 /// 2D rotor (geometric algebra equivalent of a complex unit phasor).
 /// Represents a rotation as `cos(angle/2) + sin(angle/2) * e12`.
@@ -69,14 +69,27 @@ pub fn Rot2Type(comptime Scalar: type) type {
             return .{ .a = self.a, .b12 = -self.b12 };
         }
 
-        /// Returns null for zero or non-finite coefficients.
-        pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(2, Scalar).init(self.a, self.b12).normalizeChecked() orelse return null;
+        /// Compares coefficients for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return a.a == b.a and a.b12 == b.b12;
+        }
+
+        /// Compares coefficients using the absolute tolerance.
+        pub inline fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            return math.approxEqAbs(Scalar, a.a, b.a, tolerance) and
+                math.approxEqAbs(Scalar, a.b12, b.b12, tolerance);
+        }
+
+        /// Normalize to unit length. Returns identity when the input cannot be normalized.
+        pub fn normalize(self: Self) Self {
+            const unit = VecType(2, Scalar).init(self.a, self.b12).normalize();
+            if (unit.eql(.zero)) return .identity;
             return .{ .a = unit.v[0], .b12 = unit.v[1] };
         }
 
-        /// Normalize to unit length. Requires finite, nonzero coefficients.
-        pub inline fn normalize(self: Self) Self {
+        /// Normalize without overflow, underflow, or zero-length guards.
+        /// Prefer `normalize` unless the input is known to be safe.
+        pub inline fn normalizeUnchecked(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.a * self.a + self.b12 * self.b12);
             return .{ .a = self.a * inv_len, .b12 = self.b12 * inv_len };
         }
@@ -229,10 +242,20 @@ pub fn Rot3Type(comptime Scalar: type) type {
         /// Create a rotor from Euler angles (radians). Convention: YXZ (yaw-pitch-roll).
         /// Applied as: roll (Z) first, then pitch (X), then yaw (Y).
         pub inline fn fromEuler(yaw: Scalar, pitch: Scalar, roll: Scalar) Self {
-            const ry = Self.fromAxisAngle(yaw, Vec3S.init(0, 1, 0));
-            const rx = Self.fromAxisAngle(pitch, Vec3S.init(1, 0, 0));
-            const rz = Self.fromAxisAngle(roll, Vec3S.init(0, 0, 1));
-            return ry.mul(rx.mul(rz));
+            // Closed form of `fromAxisAngle(yaw, Y) * fromAxisAngle(pitch, X) * fromAxisAngle(roll, Z)`.
+            const half = @as(Scalar, 0.5);
+            const cy = @cos(yaw * half);
+            const sy = @sin(yaw * half);
+            const cp = @cos(pitch * half);
+            const sp = @sin(pitch * half);
+            const cr = @cos(roll * half);
+            const sr = @sin(roll * half);
+            return .{
+                .a = cy * cp * cr + sy * sp * sr,
+                .b01 = cy * cp * sr - sy * sp * cr,
+                .b02 = sy * cp * cr - cy * sp * sr,
+                .b12 = cy * sp * cr + sy * cp * sr,
+            };
         }
 
         /// Compose two rotations. `a.mul(b)` applies `b` first, then `a`.
@@ -271,14 +294,29 @@ pub fn Rot3Type(comptime Scalar: type) type {
             return .{ .a = self.a, .b01 = -self.b01, .b02 = -self.b02, .b12 = -self.b12 };
         }
 
-        /// Returns null for zero or non-finite coefficients.
-        pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(4, Scalar).init(self.a, self.b01, self.b02, self.b12).normalizeChecked() orelse return null;
+        /// Compares coefficients for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return a.a == b.a and a.b01 == b.b01 and a.b02 == b.b02 and a.b12 == b.b12;
+        }
+
+        /// Compares coefficients using the absolute tolerance.
+        pub inline fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            return math.approxEqAbs(Scalar, a.a, b.a, tolerance) and
+                math.approxEqAbs(Scalar, a.b01, b.b01, tolerance) and
+                math.approxEqAbs(Scalar, a.b02, b.b02, tolerance) and
+                math.approxEqAbs(Scalar, a.b12, b.b12, tolerance);
+        }
+
+        /// Normalize to unit length. Returns identity when the input cannot be normalized.
+        pub fn normalize(self: Self) Self {
+            const unit = VecType(4, Scalar).init(self.a, self.b01, self.b02, self.b12).normalize();
+            if (unit.eql(.zero)) return .identity;
             return .{ .a = unit.v[0], .b01 = unit.v[1], .b02 = unit.v[2], .b12 = unit.v[3] };
         }
 
-        /// Normalize to unit length. Requires finite, nonzero coefficients.
-        pub inline fn normalize(self: Self) Self {
+        /// Normalize without overflow, underflow, or zero-length guards.
+        /// Prefer `normalize` unless the input is known to be safe.
+        pub inline fn normalizeUnchecked(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.a * self.a + self.b01 * self.b01 + self.b02 * self.b02 + self.b12 * self.b12);
             return .{
                 .a = self.a * inv_len,
@@ -366,7 +404,9 @@ pub fn Rot3Type(comptime Scalar: type) type {
                 d = -d;
                 to_adj = .{ .a = -to.a, .b01 = -to.b01, .b02 = -to.b02, .b12 = -to.b12 };
             }
-            if (d > 0.9995) {
+            // Fall back to nlerp when rotors are nearly parallel: acos precision degrades near d=1.
+            const nlerp_cutoff: Scalar = 1.0 - math.sqrt(math.floatEps(Scalar));
+            if (d > nlerp_cutoff) {
                 return nlerp(from, to_adj, t);
             }
             const theta = math.acos(d);
@@ -397,16 +437,16 @@ test "Rotor2: fromAngle + rotate" {
 
     // 90° CCW: e1 → e2
     const r90 = Rot2.fromAngle(pi / 2.0);
-    if (!r90.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEql(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // 180°: e1 → -e1
     const r180 = Rot2.fromAngle(pi);
-    if (!r180.rotate(e1).approxEqAbs(Vec2.init(-1, 0), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEql(Vec2.init(-1, 0), eps_normal)) return error.TestUnexpectedResult;
 
     // 45°
     const r45 = Rot2.fromAngle(pi / 4.0);
     const s = @sqrt(2.0) / 2.0;
-    if (!r45.rotate(e1).approxEqAbs(Vec2.init(s, s), eps_normal)) return error.TestUnexpectedResult;
+    if (!r45.rotate(e1).approxEql(Vec2.init(s, s), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: fromVecs" {
@@ -415,15 +455,15 @@ test "Rotor2: fromVecs" {
 
     // from e1 to e2 (90° CCW)
     const r = Rot2.fromVecs(e1, e2);
-    if (!r.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r.rotate(e1).approxEql(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // from e2 to e1 (90° CW)
     const r2 = Rot2.fromVecs(e2, e1);
-    if (!r2.rotate(e2).approxEqAbs(e1, eps_normal)) return error.TestUnexpectedResult;
+    if (!r2.rotate(e2).approxEql(e1, eps_normal)) return error.TestUnexpectedResult;
 
     // 180° edge case
     const r180 = Rot2.fromVecs(e1, Vec2.init(-1, 0));
-    if (!r180.rotate(e1).approxEqAbs(Vec2.init(-1, 0), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEql(Vec2.init(-1, 0), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: mul composes rotations" {
@@ -433,7 +473,7 @@ test "Rotor2: mul composes rotations" {
     // Two 45° rotations = one 90°
     const r45 = Rot2.fromAngle(pi / 4.0);
     const r90 = r45.mul(r45);
-    if (!r90.rotate(e1).approxEqAbs(Vec2.init(0, 1), eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEql(Vec2.init(0, 1), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: reverse undoes rotation" {
@@ -442,7 +482,7 @@ test "Rotor2: reverse undoes rotation" {
     const r = Rot2.fromAngle(pi / 3.0);
     const rotated = r.rotate(v);
     const back = r.reverse().rotate(rotated);
-    if (!back.approxEqAbs(v, eps_normal)) return error.TestUnexpectedResult;
+    if (!back.approxEql(v, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: angle roundtrip" {
@@ -459,7 +499,7 @@ test "Rotor2: toMat2 matches rotate" {
     const r = Rot2.fromAngle(pi / 3.0);
     const m = r.toMat2();
     const v = Vec2.init(2, -1);
-    if (!m.mulVec(v).approxEqAbs(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mulVec(v).approxEql(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor2: slerp endpoints" {
@@ -486,15 +526,15 @@ test "Rotor3: fromAxisAngle + rotate" {
 
     // 90° around z: e1 → e2
     const rz = Rot3.fromAxisAngle(pi / 2.0, e3);
-    if (!rz.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!rz.rotate(e1).approxEql(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // 90° around y: e1 → -e3
     const ry = Rot3.fromAxisAngle(pi / 2.0, e2);
-    if (!ry.rotate(e1).approxEqAbs(Vec3.init(0, 0, -1), eps_normal)) return error.TestUnexpectedResult;
+    if (!ry.rotate(e1).approxEql(Vec3.init(0, 0, -1), eps_normal)) return error.TestUnexpectedResult;
 
     // 90° around x: e2 → e3
     const rx = Rot3.fromAxisAngle(pi / 2.0, e1);
-    if (!rx.rotate(e2).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
+    if (!rx.rotate(e2).approxEql(e3, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: fromVecs" {
@@ -504,15 +544,15 @@ test "Rotor3: fromVecs" {
 
     // e1 → e2
     const r = Rot3.fromVecs(e1, e2);
-    if (!r.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r.rotate(e1).approxEql(e2, eps_normal)) return error.TestUnexpectedResult;
 
     // e1 → e3
     const r2 = Rot3.fromVecs(e1, e3);
-    if (!r2.rotate(e1).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
+    if (!r2.rotate(e1).approxEql(e3, eps_normal)) return error.TestUnexpectedResult;
 
     // 180° edge case: e1 → -e1
     const r180 = Rot3.fromVecs(e1, Vec3.init(-1, 0, 0));
-    if (!r180.rotate(e1).approxEqAbs(Vec3.init(-1, 0, 0), eps_normal)) return error.TestUnexpectedResult;
+    if (!r180.rotate(e1).approxEql(Vec3.init(-1, 0, 0), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: mul composes rotations" {
@@ -523,7 +563,7 @@ test "Rotor3: mul composes rotations" {
     // Two 45° around z = one 90° around z
     const r45 = Rot3.fromAxisAngle(pi / 4.0, e3);
     const r90 = r45.mul(r45);
-    if (!r90.rotate(e1).approxEqAbs(Vec3.init(0, 1, 0), eps_normal)) return error.TestUnexpectedResult;
+    if (!r90.rotate(e1).approxEql(Vec3.init(0, 1, 0), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: reverse undoes rotation" {
@@ -531,7 +571,7 @@ test "Rotor3: reverse undoes rotation" {
     const v = Vec3.init(1, 2, 3);
     const r = Rot3.fromAxisAngle(pi / 5.0, Vec3.init(1, 1, 1).normalize());
     const back = r.reverse().rotate(r.rotate(v));
-    if (!back.approxEqAbs(v, eps_normal)) return error.TestUnexpectedResult;
+    if (!back.approxEql(v, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: toMat3 matches rotate" {
@@ -539,7 +579,7 @@ test "Rotor3: toMat3 matches rotate" {
     const r = Rot3.fromAxisAngle(pi / 3.0, Vec3.init(0, 1, 1).normalize());
     const m = r.toMat3();
     const v = Vec3.init(2, -1, 3);
-    if (!m.mulVec(v).approxEqAbs(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mulVec(v).approxEql(r.rotate(v), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Rotor3: toMat4 matches rotate" {
@@ -583,17 +623,89 @@ test "Rotor3: fromEuler basic" {
 
     // Pure yaw 90° around y: e1 → -e3
     const r_yaw = Rot3.fromEuler(pi / 2.0, 0, 0);
-    if (!r_yaw.rotate(e1).approxEqAbs(Vec3.init(0, 0, -1), eps_normal)) return error.TestUnexpectedResult;
+    if (!r_yaw.rotate(e1).approxEql(Vec3.init(0, 0, -1), eps_normal)) return error.TestUnexpectedResult;
 
     // Pure pitch 90° around x: e2 → e3
     const r_pitch = Rot3.fromEuler(0, pi / 2.0, 0);
-    if (!r_pitch.rotate(e2).approxEqAbs(e3, eps_normal)) return error.TestUnexpectedResult;
+    if (!r_pitch.rotate(e2).approxEql(e3, eps_normal)) return error.TestUnexpectedResult;
 
     // Pure roll 90° around z: e1 → e2
     const r_roll = Rot3.fromEuler(0, 0, pi / 2.0);
-    if (!r_roll.rotate(e1).approxEqAbs(e2, eps_normal)) return error.TestUnexpectedResult;
+    if (!r_roll.rotate(e1).approxEql(e2, eps_normal)) return error.TestUnexpectedResult;
 }
 
-test "checked rotor normalization rejects zero" {
-    try std.testing.expectEqual(null, (Rot2{ .a = 0, .b12 = 0 }).normalizeChecked());
+test "rotor normalize is safe by default" {
+    // The unchecked path overflows to NaN at these magnitudes.
+    const big2 = Rot2{ .a = 1.0e30, .b12 = 0 };
+    const unit2 = big2.normalize();
+    try std.testing.expectApproxEqAbs(@as(f32, 1), unit2.a, 1e-6);
+    try std.testing.expectEqual(@as(f32, 0), unit2.b12);
+    try std.testing.expect((Rot2{ .a = 0, .b12 = 0 }).normalize().a == 1);
+
+    const big3 = Rot3{ .a = 1.0e30, .b01 = 0, .b02 = 0, .b12 = 0 };
+    const unit3 = big3.normalize();
+    try std.testing.expectApproxEqAbs(@as(f32, 1), unit3.a, 1e-6);
+    try std.testing.expect((Rot3{ .a = 0, .b01 = 0, .b02 = 0, .b12 = 0 }).normalize().a == 1);
+}
+
+test "normalizeUnchecked matches normalize for well-scaled rotors" {
+    const r = Rot3.fromAxisAngle(0.7, Vec3.init(1, 2, 3).normalize());
+    const scaled: Rot3 = .{ .a = r.a * 3, .b01 = r.b01 * 3, .b02 = r.b02 * 3, .b12 = r.b12 * 3 };
+    const safe = scaled.normalize();
+    const fast = scaled.normalizeUnchecked();
+    try std.testing.expectApproxEqAbs(r.a, safe.a, 1e-6);
+    try std.testing.expectApproxEqAbs(r.b12, safe.b12, 1e-6);
+    try std.testing.expectApproxEqAbs(r.a, fast.a, 1e-6);
+    try std.testing.expectApproxEqAbs(r.b12, fast.b12, 1e-6);
+}
+
+test "Rot3d slerp does not fall back to nlerp for small angles" {
+    const Rot3d = Rot3Type(f64);
+    const Vec3d = VecType(3, f64);
+    const a = Rot3d.fromAxisAngle(0.0, Vec3d.unit(2));
+    const b = Rot3d.fromAxisAngle(0.05, Vec3d.unit(2));
+    const mid = Rot3d.slerp(a, b, 0.25);
+    const expected = Rot3d.fromAxisAngle(0.0125, Vec3d.unit(2));
+    try std.testing.expect(@abs(mid.a - expected.a) < 1e-12);
+    try std.testing.expect(@abs(mid.b12 - expected.b12) < 1e-12);
+}
+
+test "rotor equality helpers" {
+    const r2 = Rot2.fromAngle(0.4);
+    const r2_off = Rot2{ .a = r2.a + 1e-4, .b12 = r2.b12 };
+    try std.testing.expect(r2.eql(r2));
+    try std.testing.expect(!r2.eql(r2_off));
+    try std.testing.expect(r2.approxEql(r2_off, 1e-3));
+    try std.testing.expect(!r2.approxEql(r2_off, 1e-5));
+
+    const r3 = Rot3.fromAxisAngle(0.4, Vec3.unit(1));
+    try std.testing.expect(r3.eql(r3));
+    try std.testing.expect(!r3.eql(Rot3.fromAxisAngle(0.4, Vec3.unit(2))));
+    try std.testing.expect(r3.approxEql(Rot3.fromAxisAngle(0.4 + 1e-5, Vec3.unit(1)), 1e-4));
+}
+
+test "Rotor3: fromEuler closed form matches composition" {
+    const cases = [_][3]f32{
+        .{ 0, 0, 0 },
+        .{ 0.7, 0, 0 },
+        .{ 0, -0.4, 0 },
+        .{ 0, 0, 1.1 },
+        .{ 0.3, -0.9, 2.0 },
+        .{ -1.2, 0.5, -0.25 },
+        .{ math.pi, math.pi / 2.0, -math.pi },
+    };
+    for (cases) |ang| {
+        const expected = Rot3.fromAxisAngle(ang[0], Vec3.unit(1))
+            .mul(Rot3.fromAxisAngle(ang[1], Vec3.unit(0))
+                .mul(Rot3.fromAxisAngle(ang[2], Vec3.unit(2))));
+        const got = Rot3.fromEuler(ang[0], ang[1], ang[2]);
+        try std.testing.expectApproxEqAbs(expected.a, got.a, 1e-6);
+        try std.testing.expectApproxEqAbs(expected.b01, got.b01, 1e-6);
+        try std.testing.expectApproxEqAbs(expected.b02, got.b02, 1e-6);
+        try std.testing.expectApproxEqAbs(expected.b12, got.b12, 1e-6);
+    }
+}
+
+test "rotor normalization falls back to identity for zero" {
+    try std.testing.expectEqual(Rot2.identity, (Rot2{ .a = 0, .b12 = 0 }).normalize());
 }

@@ -1,7 +1,7 @@
 //! Animated value interpolation with pluggable easing.
 //!
-//! `InterpType(T, Time, blendFn)` transitions between values of type `T`
-//! using timestamps and durations of type `Time`.
+//! `InterpType(T, Time, blendFn, options)` transitions between values of type
+//! `T` using timestamps and durations of type `Time`.
 //!
 //! ## Quick start
 //!
@@ -31,9 +31,13 @@
 //!
 //! ## Easing functions
 //!
-//! Assign to the interpolator's `easing_fn` field to change the curve. Use
-//! `linear` to pass progress through or `none` to return the exact target
+//! The curve is a type parameter, set through `InterpOptions`. The aliases use
+//! `linear`, which passes progress through; `none` returns the exact target
 //! from the start time.
+//!
+//! ```zig
+//! const Eased = math.interp.InterpVecType(3, f32, .{ .easing = &math.interp.easeInQuad });
+//! ```
 
 const std = @import("std");
 const math = std.math;
@@ -44,21 +48,37 @@ const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 // InterpType — unified interpolation for any type with a blend kernel
 // ---------------------------------------------------------------------------
 
+/// Optional configuration for an interpolator type.
+///
+/// `easing` is applied to normalized progress before blending, and must
+/// satisfy `f(0) == 0` to preserve continuity when retargeting. Changing
+/// curves means constructing a different interpolator type and replacing the
+/// value.
+pub const InterpOptions = struct {
+    easing: *const fn (f32) f32 = &linear,
+};
+
 /// Interpolates values of type `T` using the floating-point time type `Time`.
 /// Use the same time unit for timestamps and durations.
 ///
 /// `blendFn` receives the start and end values and the eased progress as `f32`.
 /// For continuous transitions, it should return the start value at progress 0
 /// and reproduce a value when both endpoints are equal. Use `Blend` for
-/// common kernels or pass a custom function such as `InterpType(T, f64, &blend)`.
-pub fn InterpType(comptime T: type, comptime Time: type, comptime blendFn: *const fn (T, T, f32) T) type {
-    return Interpolator(T, Time, blendFn, null, false);
+/// common kernels or pass a custom function such as `InterpType(T, f64, &blend, .{})`.
+pub fn InterpType(
+    comptime T: type,
+    comptime Time: type,
+    comptime blendFn: *const fn (T, T, f32) T,
+    comptime options: InterpOptions,
+) type {
+    return Interpolator(T, Time, blendFn, options.easing, null, false);
 }
 
 fn Interpolator(
     comptime T: type,
     comptime Time: type,
     comptime blendFn: *const fn (T, T, f32) T,
+    comptime easing: *const fn (f32) f32,
     comptime compatible: ?*const fn (T, T) bool,
     comptime component_init: bool,
 ) type {
@@ -75,9 +95,6 @@ fn Interpolator(
         start_time: Time,
         /// Duration in the same unit as the timestamps.
         duration: Time = 1,
-        /// Easing curve applied to normalized progress.
-        /// Use a curve with `f(0) == 0` to preserve continuity when retargeting.
-        easing_fn: *const fn (f32) f32 = &linear,
 
         const Self = @This();
 
@@ -119,7 +136,7 @@ fn Interpolator(
             if (!(elapsed >= 0)) return self.start;
             if (elapsed >= self.duration) return self.end;
             const t: f32 = @min(@as(f32, @floatCast(elapsed / self.duration)), 0x1.fffffep-1);
-            const eased = self.easing_fn(t);
+            const eased = easing(t);
             if (eased == 0) return self.start;
             if (eased == 1) return self.end;
             return blendFn(self.start, self.end, eased);
@@ -189,11 +206,20 @@ pub const Blend = struct {
     }
 
     /// Delegates to `R.slerp` with progress converted to its scalar type.
-    /// For versors, both endpoints must have the same parity.
     pub fn slerp(comptime R: type) *const fn (R, R, f32) R {
         return &struct {
             fn f(a: R, b: R, t: f32) R {
                 return R.slerp(a, b, @floatCast(t));
+            }
+        }.f;
+    }
+
+    /// Delegates to `V.slerp`, which is fallible on parity. The interpolator
+    /// rejects mismatched endpoints in `set`, so this returns `a` defensively.
+    pub fn versor(comptime V: type) *const fn (V, V, f32) V {
+        return &struct {
+            fn f(a: V, b: V, t: f32) V {
+                return V.slerp(a, b, @floatCast(t)) orelse a;
             }
         }.f;
     }
@@ -204,47 +230,49 @@ pub const Blend = struct {
 // ---------------------------------------------------------------------------
 
 // Scalar
-pub const Interp = InterpType(f32, f32, Blend.scalar(f32));
-pub const Interpd = InterpType(f64, f64, Blend.scalar(f64));
+pub const Interp = InterpType(f32, f32, Blend.scalar(f32), .{});
+pub const Interpd = InterpType(f64, f64, Blend.scalar(f64), .{});
 
-fn VecInterpolator(comptime n: usize, comptime Scalar: type) type {
-    return Interpolator(@Vector(n, Scalar), Scalar, Blend.vector(n, Scalar), null, true);
+/// Vector interpolator over `@Vector(n, Scalar)`, taking components in `init`
+/// like `InterpVec2..4`.
+pub fn InterpVecType(comptime n: comptime_int, comptime Scalar: type, comptime options: InterpOptions) type {
+    return Interpolator(@Vector(n, Scalar), Scalar, Blend.vector(n, Scalar), options.easing, null, true);
 }
 
 // Vector (f32)
-pub const InterpVec2 = VecInterpolator(2, f32);
-pub const InterpVec3 = VecInterpolator(3, f32);
-pub const InterpVec4 = VecInterpolator(4, f32);
+pub const InterpVec2 = InterpVecType(2, f32, .{});
+pub const InterpVec3 = InterpVecType(3, f32, .{});
+pub const InterpVec4 = InterpVecType(4, f32, .{});
 
 // Vector (f64)
-pub const InterpVec2d = VecInterpolator(2, f64);
-pub const InterpVec3d = VecInterpolator(3, f64);
-pub const InterpVec4d = VecInterpolator(4, f64);
+pub const InterpVec2d = InterpVecType(2, f64, .{});
+pub const InterpVec3d = InterpVecType(3, f64, .{});
+pub const InterpVec4d = InterpVecType(4, f64, .{});
 
 // Rotation (f32)
-pub const InterpRot2 = InterpType(linalg.Rot2Type(f32), f32, Blend.slerp(linalg.Rot2Type(f32)));
-pub const InterpRot3 = InterpType(linalg.Rot3Type(f32), f32, Blend.slerp(linalg.Rot3Type(f32)));
+pub const InterpRot2 = InterpType(linalg.Rot2Type(f32), f32, Blend.slerp(linalg.Rot2Type(f32)), .{});
+pub const InterpRot3 = InterpType(linalg.Rot3Type(f32), f32, Blend.slerp(linalg.Rot3Type(f32)), .{});
 
 // Rotation (f64)
-pub const InterpRot2d = InterpType(linalg.Rot2Type(f64), f64, Blend.slerp(linalg.Rot2Type(f64)));
-pub const InterpRot3d = InterpType(linalg.Rot3Type(f64), f64, Blend.slerp(linalg.Rot3Type(f64)));
+pub const InterpRot2d = InterpType(linalg.Rot2Type(f64), f64, Blend.slerp(linalg.Rot2Type(f64)), .{});
+pub const InterpRot3d = InterpType(linalg.Rot3Type(f64), f64, Blend.slerp(linalg.Rot3Type(f64)), .{});
 
 // Versor (f32) — interpolation within same parity (slerp or reflection)
-fn VersorInterpolator(comptime V: type, comptime Time: type) type {
+fn VersorInterpolator(comptime V: type, comptime Time: type, comptime options: InterpOptions) type {
     const Check = struct {
         fn sameParity(a: V, b: V) bool {
             return a.parity == b.parity;
         }
     };
-    return Interpolator(V, Time, Blend.slerp(V), &Check.sameParity, false);
+    return Interpolator(V, Time, Blend.versor(V), options.easing, &Check.sameParity, false);
 }
 
-pub const InterpVersor2 = VersorInterpolator(linalg.Versor2Type(f32), f32);
-pub const InterpVersor3 = VersorInterpolator(linalg.Versor3Type(f32), f32);
+pub const InterpVersor2 = VersorInterpolator(linalg.Versor2Type(f32), f32, .{});
+pub const InterpVersor3 = VersorInterpolator(linalg.Versor3Type(f32), f32, .{});
 
 // Versor (f64)
-pub const InterpVersor2d = VersorInterpolator(linalg.Versor2Type(f64), f64);
-pub const InterpVersor3d = VersorInterpolator(linalg.Versor3Type(f64), f64);
+pub const InterpVersor2d = VersorInterpolator(linalg.Versor2Type(f64), f64, .{});
+pub const InterpVersor3d = VersorInterpolator(linalg.Versor3Type(f64), f64, .{});
 
 // ---------------------------------------------------------------------------
 // Easing functions
@@ -375,14 +403,27 @@ test "mid-transition retarget has no discontinuity" {
     try expectApproxEqAbs(20.0, v.get(1.5), tolerance);
 }
 
-test "custom easing function" {
-    var v = Interp.init(0.0);
+test "InterpVecType takes components and applies the easing curve" {
+    const Eased = InterpVecType(3, f32, .{ .easing = &easeInQuad });
+    var v = Eased.init(0, 0, 0);
+    try v.set(.{ 10, 20, 30 }, 0.0);
+    try v.setDuration(1.0);
+    try expectApproxEqAbs(@as(f32, 2.5), v.get(0.5)[0], tolerance);
+    try expectApproxEqAbs(@as(f32, 5.0), v.get(0.5)[1], tolerance);
+}
+
+test "easing is a type parameter" {
+    const EasedInterp = InterpType(f32, f32, Blend.scalar(f32), .{ .easing = &easeInQuad });
+    var v = EasedInterp.init(0.0);
     try v.set(10.0, 0.0);
     try v.setDuration(1.0);
-    v.easing_fn = &easeInQuad;
 
     // easeInQuad(0.5) = 0.25, so value = 0 + 10 * 0.25 = 2.5
     try expectApproxEqAbs(2.5, v.get(0.5), tolerance);
+    var linear_interp = Interp.init(0.0);
+    try linear_interp.set(10.0, 0.0);
+    try linear_interp.setDuration(1.0);
+    try expectApproxEqAbs(5.0, linear_interp.get(0.5), tolerance);
 }
 
 test "f64 variant works" {
@@ -679,6 +720,6 @@ test "built-in vector constructors preserve existing values" {
     try std.testing.expectEqual(a.get(0), b.get(0));
     try std.testing.expectEqual(value, b.get(0));
 
-    const Generic = InterpType(@Vector(3, f64), f64, Blend.vector(3, f64));
+    const Generic = InterpType(@Vector(3, f64), f64, Blend.vector(3, f64), .{});
     try std.testing.expectEqual(value, Generic.init(value).get(0));
 }

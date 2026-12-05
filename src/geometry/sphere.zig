@@ -2,8 +2,7 @@ const std = @import("std");
 const math = std.math;
 const linalg = @import("../linalg/root.zig");
 const RayType = @import("ray.zig").RayType;
-const hit_interval = @import("hit_interval.zig");
-const HitIntervalType = hit_interval.HitIntervalType;
+const HitIntervalType = @import("hit_interval.zig").HitIntervalType;
 const AabbType = @import("aabb.zig").AabbType;
 
 /// A sphere (or circle in 2D) defined by center point and radius.
@@ -46,7 +45,7 @@ pub fn SphereType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Returns the forward portion of the intersection, clipped to t >= 0.
         pub fn intersectRay(self: Self, ray: RayType(n, Scalar)) ?HitIntervalType(Scalar) {
-            return hit_interval.clipForward(Scalar, self.intersectLine(ray) orelse return null);
+            return (self.intersectLine(ray) orelse return null).clipForward();
         }
 
         /// Returns the first parameter of the forward intersection.
@@ -157,7 +156,7 @@ test "Sphere: merge contained" {
     const inner = Sphere.init(Vec3.init(1, 0, 0), 2);
     const m = outer.merge(inner);
     // Should return the outer sphere unchanged
-    try std.testing.expect(m.center.approxEqAbs(outer.center, test_eps));
+    try std.testing.expect(m.center.approxEql(outer.center, test_eps));
     try std.testing.expectEqual(m.radius, outer.radius);
 }
 

@@ -50,9 +50,9 @@ test "Ray: pointAt" {
         Vec3.init(1, 2, 3),
         Vec3.init(0, 1, 0),
     );
-    try std.testing.expect(ray.pointAt(0).approxEqAbs(Vec3.init(1, 2, 3), test_eps));
-    try std.testing.expect(ray.pointAt(5).approxEqAbs(Vec3.init(1, 7, 3), test_eps));
-    try std.testing.expect(ray.pointAt(-1).approxEqAbs(Vec3.init(1, 1, 3), test_eps));
+    try std.testing.expect(ray.pointAt(0).approxEql(Vec3.init(1, 2, 3), test_eps));
+    try std.testing.expect(ray.pointAt(5).approxEql(Vec3.init(1, 7, 3), test_eps));
+    try std.testing.expect(ray.pointAt(-1).approxEql(Vec3.init(1, 1, 3), test_eps));
 }
 
 test "Ray2: pointAt diagonal" {
@@ -60,7 +60,7 @@ test "Ray2: pointAt diagonal" {
         Vec2.zero,
         Vec2.init(1, 1),
     );
-    try std.testing.expect(ray.pointAt(3).approxEqAbs(Vec2.init(3, 3), test_eps));
+    try std.testing.expect(ray.pointAt(3).approxEql(Vec2.init(3, 3), test_eps));
 }
 
 test "Ray3: intersectAxisPlane hit" {

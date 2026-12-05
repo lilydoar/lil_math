@@ -303,6 +303,16 @@ pub const HalfEdgeMesh = struct {
         /// Produces the finalized mesh and resets the builder to `.empty`.
         /// On error, preserves the builder so it can be retried or deinitialized.
         pub fn finalize(self: *Builder, allocator: Allocator) FinalizeError!HalfEdgeMesh {
+            // Link and validate in place: both are idempotent, so a failed
+            // attempt leaves the builder retryable without copying.
+            linkBoundaries(self.half_edges.items, self.vertices.items);
+            const linked: HalfEdgeMesh = .{
+                .half_edges = self.half_edges.items,
+                .vertices = self.vertices.items,
+                .faces = self.faces.items,
+            };
+            try validateVertexFans(linked, allocator);
+
             const edges = try allocator.dupe(HalfEdge, self.half_edges.items);
             errdefer allocator.free(edges);
             const vertices = try allocator.dupe(Vertex, self.vertices.items);
@@ -310,12 +320,9 @@ pub const HalfEdgeMesh = struct {
             const faces = try allocator.dupe(Face, self.faces.items);
             errdefer allocator.free(faces);
 
-            linkBoundaries(edges, vertices);
-            const mesh: HalfEdgeMesh = .{ .half_edges = edges, .vertices = vertices, .faces = faces };
-            try validateVertexFans(mesh, allocator);
             self.deinit(allocator);
             self.* = .empty;
-            return mesh;
+            return .{ .half_edges = edges, .vertices = vertices, .faces = faces };
         }
 
         fn linkBoundaries(edges: []HalfEdge, vertices: []Vertex) void {
@@ -572,6 +579,24 @@ test "allocations are fallible before topology changes and finalize can retry" {
     var mesh = try builder.finalize(allocator);
     defer mesh.deinit(allocator);
     try testing.expectEqual(1, mesh.faceCount());
+}
+
+test "finalize validates before duplicating the topology" {
+    // Only the validation buffer may allocate from here on.
+    var failing = testing.FailingAllocator.init(testing.allocator, .{});
+    const allocator = failing.allocator();
+    var builder: HalfEdgeMesh.Builder = .empty;
+    defer builder.deinit(allocator);
+    const a = try builder.addVertex(allocator);
+    const b = try builder.addVertex(allocator);
+    const c = try builder.addVertex(allocator);
+    const d = try builder.addVertex(allocator);
+    const e = try builder.addVertex(allocator);
+    _ = try builder.addFace(allocator, &.{ a, b, c });
+    _ = try builder.addFace(allocator, &.{ a, d, e });
+
+    failing.fail_index = failing.alloc_index + 1;
+    try testing.expectError(error.NonManifoldVertex, builder.finalize(allocator));
 }
 
 test "a vertex shared by disconnected fans is non-manifold" {

@@ -96,7 +96,9 @@ try pos.set(.{ 10, 0, 0 }, 0.0); // target, start time
 const mid = pos.get(0.25);       // { 5, 0, 0 }
 
 try pos.set(.{ 20, 0, 0 }, 0.25); // retargets from `mid`, no jump
-pos.easing_fn = &math.interp.easeInQuad;
+
+// The easing curve is part of the type.
+const Eased = math.interp.InterpVecType(3, f32, .{ .easing = &math.interp.easeInQuad });
 
 var spin = math.interp.InterpRot3.init(math.Rot3.identity);
 try spin.setDuration(1.0);

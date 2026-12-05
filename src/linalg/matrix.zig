@@ -1,7 +1,7 @@
 const std = @import("std");
 const math = std.math;
 const requireNumeric = @import("scalar.zig").requireNumeric;
-const VecType = @import("vec.zig").VecType;
+const VecType = @import("vector.zig").VecType;
 
 /// Whether the stored vectors contain columns or rows.
 pub const StorageOrder = enum { col_major, row_major };
@@ -243,10 +243,10 @@ pub fn MatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type, compt
         }
 
         /// Compares each element using the absolute tolerance.
-        pub fn approxEqAbs(a: Self, b: Self, tolerance: Scalar) bool {
-            if (!is_float) @compileError("approxEqAbs requires a float scalar");
+        pub fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            if (!is_float) @compileError("approxEql requires a float scalar");
             for (a.m, b.m) |a_col, b_col| {
-                if (!(Col{ .v = a_col }).approxEqAbs(.{ .v = b_col }, tolerance)) return false;
+                if (!(Col{ .v = a_col }).approxEql(.{ .v = b_col }, tolerance)) return false;
             }
             return true;
         }
@@ -303,37 +303,45 @@ pub fn MatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type, compt
 
         /// Returns null if the computed determinant is zero or non-finite,
         /// or if the inverse contains a non-finite element.
+        ///
+        /// Singularity is only detected exactly: a nearly singular matrix
+        /// produces a finite inverse with large error rather than `null`.
         pub fn inverseChecked(self: Self) ?Self {
             if (!is_float) @compileError("inverseChecked requires a float scalar");
-            const determinant = self.det();
-            if (determinant == 0 or !math.isFinite(determinant)) return null;
-            const result = self.inverse();
-            for (result.m) |column| {
+            // A single pass over the cofactors: `inv_det` doubles as the
+            // singularity test, so `det()` is not recomputed here.
+            const result = self.inverseWithDet();
+            if (result.inv_det == 0 or !math.isFinite(result.inv_det)) return null;
+            for (result.inverse.m) |column| {
                 for (@as([n]Scalar, column)) |value| {
                     if (!math.isFinite(value)) return null;
                 }
             }
-            return result;
+            return result.inverse;
         }
 
-        /// Returns the matrix inverse via the adjugate method.
-        /// Assumes that the matrix is non-singular (`det ≠ 0`).
-        /// Available for 2×2, 3×3, and 4×4 float matrices.
-        pub const inverse = if (!is_float)
-            @compileError("inverse() requires a float scalar type")
-        else switch (n) {
-            2 => struct {
-                fn f(self: Self) Self {
+        /// Inverse of a matrix computed from one set of cofactors, together
+        /// with `inv_det = 1 / det`.
+        const InverseResult = struct {
+            inverse: Self,
+            inv_det: Scalar,
+        };
+
+        fn inverseWithDet(self: Self) InverseResult {
+            if (!is_float) @compileError("inverse() requires a float scalar type");
+            return switch (n) {
+                2 => blk: {
                     const m = self.columnVectors();
                     const inv_det = 1.0 / (m[0][0] * m[1][1] - m[1][0] * m[0][1]);
-                    return fromColumnVectors(.{
-                        .{ m[1][1] * inv_det, -m[0][1] * inv_det },
-                        .{ -m[1][0] * inv_det, m[0][0] * inv_det },
-                    });
-                }
-            }.f,
-            3 => struct {
-                fn f(self: Self) Self {
+                    break :blk .{
+                        .inverse = fromColumnVectors(.{
+                            .{ m[1][1] * inv_det, -m[0][1] * inv_det },
+                            .{ -m[1][0] * inv_det, m[0][0] * inv_det },
+                        }),
+                        .inv_det = inv_det,
+                    };
+                },
+                3 => blk: {
                     const a = self.columnVectors();
                     // Column-0 cofactors (used for determinant)
                     const c00 = a[1][1] * a[2][2] - a[2][1] * a[1][2];
@@ -343,27 +351,28 @@ pub fn MatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type, compt
                     const inv_det = 1.0 / (a[0][0] * c00 + a[0][1] * c10 + a[0][2] * c20);
 
                     // Adjugate (cofactor transposed): result[col][row] = C(col,row) / det
-                    return fromColumnVectors(.{
-                        .{
-                            c00 * inv_det,
-                            (a[2][1] * a[0][2] - a[0][1] * a[2][2]) * inv_det,
-                            (a[0][1] * a[1][2] - a[1][1] * a[0][2]) * inv_det,
-                        },
-                        .{
-                            c10 * inv_det,
-                            (a[0][0] * a[2][2] - a[2][0] * a[0][2]) * inv_det,
-                            (a[1][0] * a[0][2] - a[0][0] * a[1][2]) * inv_det,
-                        },
-                        .{
-                            c20 * inv_det,
-                            (a[2][0] * a[0][1] - a[0][0] * a[2][1]) * inv_det,
-                            (a[0][0] * a[1][1] - a[1][0] * a[0][1]) * inv_det,
-                        },
-                    });
-                }
-            }.f,
-            4 => struct {
-                fn f(self: Self) Self {
+                    break :blk .{
+                        .inverse = fromColumnVectors(.{
+                            .{
+                                c00 * inv_det,
+                                (a[2][1] * a[0][2] - a[0][1] * a[2][2]) * inv_det,
+                                (a[0][1] * a[1][2] - a[1][1] * a[0][2]) * inv_det,
+                            },
+                            .{
+                                c10 * inv_det,
+                                (a[0][0] * a[2][2] - a[2][0] * a[0][2]) * inv_det,
+                                (a[1][0] * a[0][2] - a[0][0] * a[1][2]) * inv_det,
+                            },
+                            .{
+                                c20 * inv_det,
+                                (a[2][0] * a[0][1] - a[0][0] * a[2][1]) * inv_det,
+                                (a[0][0] * a[1][1] - a[1][0] * a[0][1]) * inv_det,
+                            },
+                        }),
+                        .inv_det = inv_det,
+                    };
+                },
+                4 => blk: {
                     const a = self.columnVectors();
                     // 2x2 sub-determinants from column-pairs (0,1) and (2,3)
                     const s0 = a[0][0] * a[1][1] - a[0][1] * a[1][0];
@@ -382,36 +391,50 @@ pub fn MatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type, compt
 
                     const inv_det = 1.0 / (s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0);
 
-                    return fromColumnVectors(.{
-                        .{
-                            (a[1][1] * c5 - a[1][2] * c4 + a[1][3] * c3) * inv_det,
-                            (-a[0][1] * c5 + a[0][2] * c4 - a[0][3] * c3) * inv_det,
-                            (a[3][1] * s5 - a[3][2] * s4 + a[3][3] * s3) * inv_det,
-                            (-a[2][1] * s5 + a[2][2] * s4 - a[2][3] * s3) * inv_det,
-                        },
-                        .{
-                            (-a[1][0] * c5 + a[1][2] * c2 - a[1][3] * c1) * inv_det,
-                            (a[0][0] * c5 - a[0][2] * c2 + a[0][3] * c1) * inv_det,
-                            (-a[3][0] * s5 + a[3][2] * s2 - a[3][3] * s1) * inv_det,
-                            (a[2][0] * s5 - a[2][2] * s2 + a[2][3] * s1) * inv_det,
-                        },
-                        .{
-                            (a[1][0] * c4 - a[1][1] * c2 + a[1][3] * c0) * inv_det,
-                            (-a[0][0] * c4 + a[0][1] * c2 - a[0][3] * c0) * inv_det,
-                            (a[3][0] * s4 - a[3][1] * s2 + a[3][3] * s0) * inv_det,
-                            (-a[2][0] * s4 + a[2][1] * s2 - a[2][3] * s0) * inv_det,
-                        },
-                        .{
-                            (-a[1][0] * c3 + a[1][1] * c1 - a[1][2] * c0) * inv_det,
-                            (a[0][0] * c3 - a[0][1] * c1 + a[0][2] * c0) * inv_det,
-                            (-a[3][0] * s3 + a[3][1] * s1 - a[3][2] * s0) * inv_det,
-                            (a[2][0] * s3 - a[2][1] * s1 + a[2][2] * s0) * inv_det,
-                        },
-                    });
-                }
-            }.f,
-            else => @compileError("inverse() is only defined for 2x2, 3x3, and 4x4 matrices"),
-        };
+                    break :blk .{
+                        .inverse = fromColumnVectors(.{
+                            .{
+                                (a[1][1] * c5 - a[1][2] * c4 + a[1][3] * c3) * inv_det,
+                                (-a[0][1] * c5 + a[0][2] * c4 - a[0][3] * c3) * inv_det,
+                                (a[3][1] * s5 - a[3][2] * s4 + a[3][3] * s3) * inv_det,
+                                (-a[2][1] * s5 + a[2][2] * s4 - a[2][3] * s3) * inv_det,
+                            },
+                            .{
+                                (-a[1][0] * c5 + a[1][2] * c2 - a[1][3] * c1) * inv_det,
+                                (a[0][0] * c5 - a[0][2] * c2 + a[0][3] * c1) * inv_det,
+                                (-a[3][0] * s5 + a[3][2] * s2 - a[3][3] * s1) * inv_det,
+                                (a[2][0] * s5 - a[2][2] * s2 + a[2][3] * s1) * inv_det,
+                            },
+                            .{
+                                (a[1][0] * c4 - a[1][1] * c2 + a[1][3] * c0) * inv_det,
+                                (-a[0][0] * c4 + a[0][1] * c2 - a[0][3] * c0) * inv_det,
+                                (a[3][0] * s4 - a[3][1] * s2 + a[3][3] * s0) * inv_det,
+                                (-a[2][0] * s4 + a[2][1] * s2 - a[2][3] * s0) * inv_det,
+                            },
+                            .{
+                                (-a[1][0] * c3 + a[1][1] * c1 - a[1][2] * c0) * inv_det,
+                                (a[0][0] * c3 - a[0][1] * c1 + a[0][2] * c0) * inv_det,
+                                (-a[3][0] * s3 + a[3][1] * s1 - a[3][2] * s0) * inv_det,
+                                (a[2][0] * s3 - a[2][1] * s1 + a[2][2] * s0) * inv_det,
+                            },
+                        }),
+                        .inv_det = inv_det,
+                    };
+                },
+                else => @compileError("inverse() is only defined for 2x2, 3x3, and 4x4 matrices"),
+            };
+        }
+
+        /// Returns the matrix inverse via the adjugate method.
+        /// Assumes that the matrix is non-singular (`det ≠ 0`).
+        /// Available for 2×2, 3×3, and 4×4 float matrices.
+        pub const inverse = if (!is_float)
+            @compileError("inverse() requires a float scalar type")
+        else struct {
+            fn f(self: Self) Self {
+                return self.inverseWithDet().inverse;
+            }
+        }.f;
 
         /// Counter-clockwise rotation matrix for the given `angle` in radians.
         ///
@@ -646,8 +669,8 @@ const eps_normal: f32 = @sqrt(math.floatEps(f32));
 test "Mat: identity" {
     const I = Mat3.identity;
     const v = Vec3.init(2, 3, 4);
-    try std.testing.expect(I.mulVec(v).approxEqAbs(v, 0));
-    try std.testing.expect(I.mul(I).approxEqAbs(I, 0));
+    try std.testing.expect(I.mulVec(v).approxEql(v, 0));
+    try std.testing.expect(I.mul(I).approxEql(I, 0));
 }
 
 test "Mat: fromCols, col, row" {
@@ -655,10 +678,10 @@ test "Mat: fromCols, col, row" {
     const c1 = Vec2.init(3, 4);
     const m = Mat2.fromCols(.{ c0, c1 });
 
-    try std.testing.expect(m.col(0).approxEqAbs(c0, 0));
-    try std.testing.expect(m.col(1).approxEqAbs(c1, 0));
-    try std.testing.expect(m.row(0).approxEqAbs(Vec2.init(1, 3), 0));
-    try std.testing.expect(m.row(1).approxEqAbs(Vec2.init(2, 4), 0));
+    try std.testing.expect(m.col(0).approxEql(c0, 0));
+    try std.testing.expect(m.col(1).approxEql(c1, 0));
+    try std.testing.expect(m.row(0).approxEql(Vec2.init(1, 3), 0));
+    try std.testing.expect(m.row(1).approxEql(Vec2.init(2, 4), 0));
 }
 
 test "Mat: arithmetic" {
@@ -672,17 +695,17 @@ test "Mat: arithmetic" {
     });
 
     const sum = a.add(b);
-    try std.testing.expect(sum.col(0).approxEqAbs(Vec2.init(6, 8), 0));
-    try std.testing.expect(sum.col(1).approxEqAbs(Vec2.init(10, 12), 0));
+    try std.testing.expect(sum.col(0).approxEql(Vec2.init(6, 8), 0));
+    try std.testing.expect(sum.col(1).approxEql(Vec2.init(10, 12), 0));
 
     const diff = a.sub(b);
-    try std.testing.expect(diff.col(0).approxEqAbs(Vec2.init(-4, -4), 0));
-    try std.testing.expect(diff.col(1).approxEqAbs(Vec2.init(-4, -4), 0));
+    try std.testing.expect(diff.col(0).approxEql(Vec2.init(-4, -4), 0));
+    try std.testing.expect(diff.col(1).approxEql(Vec2.init(-4, -4), 0));
 
     const scaled = a.scale(2);
-    try std.testing.expect(scaled.col(0).approxEqAbs(Vec2.init(2, 4), 0));
+    try std.testing.expect(scaled.col(0).approxEql(Vec2.init(2, 4), 0));
 
-    try std.testing.expect(a.neg().add(a).approxEqAbs(Mat2.zero, 0));
+    try std.testing.expect(a.neg().add(a).approxEql(Mat2.zero, 0));
 }
 
 test "Mat2: multiply" {
@@ -700,8 +723,8 @@ test "Mat2: multiply" {
     // AB: col0 = A * b_col0 = [1*5+3*6, 2*5+4*6] = [23, 34]
     //     col1 = A * b_col1 = [1*7+3*8, 2*7+4*8] = [31, 46]
     const ab = a.mul(b);
-    try std.testing.expect(ab.col(0).approxEqAbs(Vec2.init(23, 34), 0));
-    try std.testing.expect(ab.col(1).approxEqAbs(Vec2.init(31, 46), 0));
+    try std.testing.expect(ab.col(0).approxEql(Vec2.init(23, 34), 0));
+    try std.testing.expect(ab.col(1).approxEql(Vec2.init(31, 46), 0));
 }
 
 test "Mat: mulVec" {
@@ -711,7 +734,7 @@ test "Mat: mulVec" {
         Vec3.init(0, 0, 1),
     });
     const v = Vec3.init(2, 3, 4);
-    try std.testing.expect(m.mulVec(v).approxEqAbs(v, 0));
+    try std.testing.expect(m.mulVec(v).approxEql(v, 0));
 
     // Scale x by 2
     const s = Mat3.fromCols(.{
@@ -719,7 +742,7 @@ test "Mat: mulVec" {
         Vec3.init(0, 1, 0),
         Vec3.init(0, 0, 1),
     });
-    try std.testing.expect(s.mulVec(v).approxEqAbs(Vec3.init(4, 3, 4), 0));
+    try std.testing.expect(s.mulVec(v).approxEql(Vec3.init(4, 3, 4), 0));
 }
 
 test "Mat: transpose" {
@@ -728,16 +751,16 @@ test "Mat: transpose" {
         Vec2.init(3, 4),
     });
     const mt = m.transpose();
-    try std.testing.expect(mt.col(0).approxEqAbs(Vec2.init(1, 3), 0));
-    try std.testing.expect(mt.col(1).approxEqAbs(Vec2.init(2, 4), 0));
+    try std.testing.expect(mt.col(0).approxEql(Vec2.init(1, 3), 0));
+    try std.testing.expect(mt.col(1).approxEql(Vec2.init(2, 4), 0));
 
     // Double transpose = original
-    try std.testing.expect(mt.transpose().approxEqAbs(m, 0));
+    try std.testing.expect(mt.transpose().approxEql(m, 0));
 }
 
 test "Mat: transpose of identity is identity" {
-    try std.testing.expect(Mat3.identity.transpose().approxEqAbs(Mat3.identity, 0));
-    try std.testing.expect(Mat4.identity.transpose().approxEqAbs(Mat4.identity, 0));
+    try std.testing.expect(Mat3.identity.transpose().approxEql(Mat3.identity, 0));
+    try std.testing.expect(Mat4.identity.transpose().approxEql(Mat4.identity, 0));
 }
 
 test "Mat: trace" {
@@ -794,8 +817,8 @@ test "Mat2: inverse" {
     });
     const inv = m.inverse();
     // M * M^-1 = I
-    if (!m.mul(inv).approxEqAbs(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
-    if (!inv.mul(m).approxEqAbs(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mul(inv).approxEql(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!inv.mul(m).approxEql(Mat2.identity, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Mat3: inverse" {
@@ -805,32 +828,32 @@ test "Mat3: inverse" {
         Vec3.init(3, 6, 10),
     });
     const inv = m.inverse();
-    if (!m.mul(inv).approxEqAbs(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
-    if (!inv.mul(m).approxEqAbs(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mul(inv).approxEql(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!inv.mul(m).approxEql(Mat3.identity, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Mat4: inverse" {
     // Translation inverse
     const t = Mat4.translation(Vec3.init(3, 4, 5));
     const t_inv = t.inverse();
-    if (!t.mul(t_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!t.mul(t_inv).approxEql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 
     // Rotation inverse
     const pi = math.pi;
     const r = Mat4.rotation(pi / 3.0, Vec3.init(1, 1, 1).normalize());
     const r_inv = r.inverse();
-    if (!r.mul(r_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!r.mul(r_inv).approxEql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 
     // Combined transform
     const m = t.mul(r).mul(Mat4.scaling(Vec3.init(2, 3, 4)));
     const m_inv = m.inverse();
-    if (!m.mul(m_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
-    if (!m_inv.mul(m).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m.mul(m_inv).approxEql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
+    if (!m_inv.mul(m).approxEql(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "Mat4: identity mulVec" {
     const v = Vec4.init(1, 2, 3, 4);
-    try std.testing.expect(Mat4.identity.mulVec(v).approxEqAbs(v, 0));
+    try std.testing.expect(Mat4.identity.mulVec(v).approxEql(v, 0));
 }
 
 test "Mat: mul associativity" {
@@ -848,76 +871,76 @@ test "Mat: mul associativity" {
     });
 
     // (A*B)*C == A*(B*C)
-    try std.testing.expect(a.mul(b).mul(c).approxEqAbs(a.mul(b.mul(c)), 0));
+    try std.testing.expect(a.mul(b).mul(c).approxEql(a.mul(b.mul(c)), 0));
 }
 
 test "Mat3: translation (2D homogeneous)" {
     const t = Mat3.translation(Vec2.init(5, 7));
 
     // Identity with last column set to (5, 7, 1)
-    try std.testing.expect(t.col(0).approxEqAbs(Vec3.init(1, 0, 0), 0));
-    try std.testing.expect(t.col(1).approxEqAbs(Vec3.init(0, 1, 0), 0));
-    try std.testing.expect(t.col(2).approxEqAbs(Vec3.init(5, 7, 1), 0));
+    try std.testing.expect(t.col(0).approxEql(Vec3.init(1, 0, 0), 0));
+    try std.testing.expect(t.col(1).approxEql(Vec3.init(0, 1, 0), 0));
+    try std.testing.expect(t.col(2).approxEql(Vec3.init(5, 7, 1), 0));
 
     // Translating a 2D point (w=1)
     const p = Vec3.init(1, 2, 1);
-    try std.testing.expect(t.mulVec(p).approxEqAbs(Vec3.init(6, 9, 1), 0));
+    try std.testing.expect(t.mulVec(p).approxEql(Vec3.init(6, 9, 1), 0));
 
     // Direction (w=0) unaffected
     const d = Vec3.init(1, 0, 0);
-    try std.testing.expect(t.mulVec(d).approxEqAbs(d, 0));
+    try std.testing.expect(t.mulVec(d).approxEql(d, 0));
 }
 
 test "Mat4: translation" {
     const t = Mat4.translation(Vec3.init(3, 4, 5));
 
     // Should be identity with column 3 set to (3, 4, 5, 1)
-    try std.testing.expect(t.col(0).approxEqAbs(Vec4.init(1, 0, 0, 0), 0));
-    try std.testing.expect(t.col(1).approxEqAbs(Vec4.init(0, 1, 0, 0), 0));
-    try std.testing.expect(t.col(2).approxEqAbs(Vec4.init(0, 0, 1, 0), 0));
-    try std.testing.expect(t.col(3).approxEqAbs(Vec4.init(3, 4, 5, 1), 0));
+    try std.testing.expect(t.col(0).approxEql(Vec4.init(1, 0, 0, 0), 0));
+    try std.testing.expect(t.col(1).approxEql(Vec4.init(0, 1, 0, 0), 0));
+    try std.testing.expect(t.col(2).approxEql(Vec4.init(0, 0, 1, 0), 0));
+    try std.testing.expect(t.col(3).approxEql(Vec4.init(3, 4, 5, 1), 0));
 
     // Translating a point (w=1)
     const p = Vec4.init(1, 2, 3, 1);
     const tp = t.mulVec(p);
-    try std.testing.expect(tp.approxEqAbs(Vec4.init(4, 6, 8, 1), 0));
+    try std.testing.expect(tp.approxEql(Vec4.init(4, 6, 8, 1), 0));
 
     // Translating a direction (w=0) should not change it
     const d = Vec4.init(1, 0, 0, 0);
-    try std.testing.expect(t.mulVec(d).approxEqAbs(d, 0));
+    try std.testing.expect(t.mulVec(d).approxEql(d, 0));
 }
 
 test "Mat2: scaling" {
     const s = Mat2.scaling(Vec2.init(3, 5));
-    try std.testing.expect(s.col(0).approxEqAbs(Vec2.init(3, 0), 0));
-    try std.testing.expect(s.col(1).approxEqAbs(Vec2.init(0, 5), 0));
+    try std.testing.expect(s.col(0).approxEql(Vec2.init(3, 0), 0));
+    try std.testing.expect(s.col(1).approxEql(Vec2.init(0, 5), 0));
 
     const v = Vec2.init(2, 4);
-    try std.testing.expect(s.mulVec(v).approxEqAbs(Vec2.init(6, 20), 0));
+    try std.testing.expect(s.mulVec(v).approxEql(Vec2.init(6, 20), 0));
 }
 
 test "Mat3: scaling (2D homogeneous)" {
     const s = Mat3.scaling(Vec2.init(2, 3));
-    try std.testing.expect(s.col(0).approxEqAbs(Vec3.init(2, 0, 0), 0));
-    try std.testing.expect(s.col(1).approxEqAbs(Vec3.init(0, 3, 0), 0));
-    try std.testing.expect(s.col(2).approxEqAbs(Vec3.init(0, 0, 1), 0));
+    try std.testing.expect(s.col(0).approxEql(Vec3.init(2, 0, 0), 0));
+    try std.testing.expect(s.col(1).approxEql(Vec3.init(0, 3, 0), 0));
+    try std.testing.expect(s.col(2).approxEql(Vec3.init(0, 0, 1), 0));
 
     // Scale a 2D point (w=1)
     const p = Vec3.init(4, 5, 1);
-    try std.testing.expect(s.mulVec(p).approxEqAbs(Vec3.init(8, 15, 1), 0));
+    try std.testing.expect(s.mulVec(p).approxEql(Vec3.init(8, 15, 1), 0));
 }
 
 test "Mat4: scaling" {
     const s = Mat4.scaling(Vec3.init(2, 3, 4));
 
     // Diagonal should be (2, 3, 4, 1)
-    try std.testing.expect(s.col(0).approxEqAbs(Vec4.init(2, 0, 0, 0), 0));
-    try std.testing.expect(s.col(1).approxEqAbs(Vec4.init(0, 3, 0, 0), 0));
-    try std.testing.expect(s.col(2).approxEqAbs(Vec4.init(0, 0, 4, 0), 0));
-    try std.testing.expect(s.col(3).approxEqAbs(Vec4.init(0, 0, 0, 1), 0));
+    try std.testing.expect(s.col(0).approxEql(Vec4.init(2, 0, 0, 0), 0));
+    try std.testing.expect(s.col(1).approxEql(Vec4.init(0, 3, 0, 0), 0));
+    try std.testing.expect(s.col(2).approxEql(Vec4.init(0, 0, 4, 0), 0));
+    try std.testing.expect(s.col(3).approxEql(Vec4.init(0, 0, 0, 1), 0));
 
     const v = Vec4.init(1, 1, 1, 1);
-    try std.testing.expect(s.mulVec(v).approxEqAbs(Vec4.init(2, 3, 4, 1), 0));
+    try std.testing.expect(s.mulVec(v).approxEql(Vec4.init(2, 3, 4, 1), 0));
 }
 
 test "Mat4: lookAt" {
@@ -1020,7 +1043,7 @@ test "Mat2: rotation" {
     try std.testing.expect(@abs(rv.v[1] - 1.0) < eps);
 
     // 0° should be identity
-    try std.testing.expect(Mat2.rotation(0).approxEqAbs(Mat2.identity, 0));
+    try std.testing.expect(Mat2.rotation(0).approxEql(Mat2.identity, 0));
 }
 
 test "Mat3: rotation (2D homogeneous)" {
@@ -1066,7 +1089,7 @@ test "Mat4: rotation (axis-angle)" {
     try std.testing.expect(@abs(rxv.v[2] - 1.0) < eps);
 
     // Identity rotation (0 angle)
-    try std.testing.expect(Mat4.rotation(0, e3).approxEqAbs(Mat4.identity, 0));
+    try std.testing.expect(Mat4.rotation(0, e3).approxEql(Mat4.identity, 0));
 }
 
 test "Mat3: fromMat4" {
@@ -1078,9 +1101,9 @@ test "Mat3: fromMat4" {
         Vec4.init(13, 14, 15, 1),
     });
     const m3 = Mat3.fromMat4(m4);
-    try std.testing.expect(m3.col(0).approxEqAbs(Vec3.init(1, 2, 3), 0));
-    try std.testing.expect(m3.col(1).approxEqAbs(Vec3.init(5, 6, 7), 0));
-    try std.testing.expect(m3.col(2).approxEqAbs(Vec3.init(9, 10, 11), 0));
+    try std.testing.expect(m3.col(0).approxEql(Vec3.init(1, 2, 3), 0));
+    try std.testing.expect(m3.col(1).approxEql(Vec3.init(5, 6, 7), 0));
+    try std.testing.expect(m3.col(2).approxEql(Vec3.init(9, 10, 11), 0));
 
     // Roundtrip: rotation Mat4 → Mat3 should match Rotor3.toMat3
     const pi = math.pi;
@@ -1088,7 +1111,7 @@ test "Mat3: fromMat4" {
     const rot4 = Mat4.rotation(pi / 3.0, axis);
     const rot3 = Mat3.fromMat4(rot4);
     const rotor = Rot3.fromAxisAngle(pi / 3.0, axis);
-    if (!rot3.approxEqAbs(rotor.toMat3(), eps_normal)) return error.TestUnexpectedResult;
+    if (!rot3.approxEql(rotor.toMat3(), eps_normal)) return error.TestUnexpectedResult;
 }
 
 test "checked inverse rejects singular matrices" {
@@ -1139,7 +1162,7 @@ test "matrix algebra agrees across storage orders" {
         try std.testing.expect(ra.mulVec(v).eql(a.mulVec(v)));
         try std.testing.expect(ra.transpose().toStorageOrder(.col_major).eql(a.transpose()));
         try std.testing.expectEqual(a.det(), ra.det());
-        try std.testing.expect(ra.mul(ra.inverseChecked().?).approxEqAbs(RowMat.identity, 1e-6));
+        try std.testing.expect(ra.mul(ra.inverseChecked().?).approxEql(RowMat.identity, 1e-6));
         try std.testing.expectEqual(null, RowMat.zero.inverseChecked());
     }
 }

@@ -1,8 +1,8 @@
 const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
-const VecType = @import("vec.zig").VecType;
-const MatType = @import("mat.zig").MatType;
+const VecType = @import("vector.zig").VecType;
+const MatType = @import("matrix.zig").MatType;
 const Rot2Type = @import("rotor.zig").Rot2Type;
 const Rot3Type = @import("rotor.zig").Rot3Type;
 
@@ -160,6 +160,18 @@ pub fn Versor2Type(comptime Scalar: type) type {
             };
         }
 
+        /// Compares components and parity for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return a.parity == b.parity and a.c[0] == b.c[0] and a.c[1] == b.c[1];
+        }
+
+        /// Compares components and parity using the absolute tolerance.
+        pub inline fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            return a.parity == b.parity and
+                math.approxEqAbs(Scalar, a.c[0], b.c[0], tolerance) and
+                math.approxEqAbs(Scalar, a.c[1], b.c[1], tolerance);
+        }
+
         // -----------------------------------------------------------------
         // Normalization
         // -----------------------------------------------------------------
@@ -169,14 +181,16 @@ pub fn Versor2Type(comptime Scalar: type) type {
             return self.c[0] * self.c[0] + self.c[1] * self.c[1];
         }
 
-        /// Returns null for zero or non-finite coefficients.
-        pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(2, Scalar).fromArray(self.c).normalizeChecked() orelse return null;
+        /// Normalize to unit length. Returns identity when the input cannot be normalized.
+        pub fn normalize(self: Self) Self {
+            const unit = VecType(2, Scalar).fromArray(self.c).normalize();
+            if (unit.eql(.zero)) return .identity;
             return .{ .c = unit.v, .parity = self.parity };
         }
 
-        /// Normalize to unit length. Requires finite, nonzero coefficients.
-        pub inline fn normalize(self: Self) Self {
+        /// Normalize without overflow, underflow, or zero-length guards.
+        /// Prefer `normalize` unless the input is known to be safe.
+        pub inline fn normalizeUnchecked(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.lenSqr());
             return .{ .c = .{ self.c[0] * inv_len, self.c[1] * inv_len }, .parity = self.parity };
         }
@@ -238,9 +252,9 @@ pub fn Versor2Type(comptime Scalar: type) type {
         // Interpolation (within same parity)
         // -----------------------------------------------------------------
 
-        /// Normalized linear interpolation. Both versors must have the same parity.
-        pub inline fn nlerp(from: Self, to: Self, t: Scalar) Self {
-            std.debug.assert(from.parity == to.parity);
+        /// Normalized linear interpolation. Returns null when the parities differ.
+        pub inline fn nlerp(from: Self, to: Self, t: Scalar) ?Self {
+            if (from.parity != to.parity) return null;
             var to_adj = to;
             if (from.c[0] * to.c[0] + from.c[1] * to.c[1] < 0) {
                 to_adj = .{ .c = .{ -to.c[0], -to.c[1] }, .parity = to.parity };
@@ -254,16 +268,18 @@ pub fn Versor2Type(comptime Scalar: type) type {
             }).normalize();
         }
 
-        /// Spherical linear interpolation. Both versors must have the same parity.
-        pub inline fn slerp(from: Self, to: Self, t: Scalar) Self {
-            std.debug.assert(from.parity == to.parity);
+        /// Spherical linear interpolation. Returns null when the parities differ.
+        pub inline fn slerp(from: Self, to: Self, t: Scalar) ?Self {
+            if (from.parity != to.parity) return null;
             var d = from.c[0] * to.c[0] + from.c[1] * to.c[1];
             var to_adj = to;
             if (d < 0) {
                 d = -d;
                 to_adj = .{ .c = .{ -to.c[0], -to.c[1] }, .parity = to.parity };
             }
-            if (d > 0.9995) {
+            // Fall back to nlerp when versors are nearly parallel: acos precision degrades near d=1.
+            const nlerp_cutoff: Scalar = 1.0 - math.sqrt(math.floatEps(Scalar));
+            if (d > nlerp_cutoff) {
                 return nlerp(from, to_adj, t);
             }
             const theta = math.acos(d);
@@ -459,16 +475,9 @@ pub fn Versor3Type(comptime Scalar: type) type {
                     } };
                 },
                 .odd => {
-                    // For odd versors, α(Ṽ) = −Ṽ.
-                    // For a pure reflection (c[3]=0): v − 2(v·n)n
-                    // For a general rotoreflection, use the full formula.
-                    //
-                    // Compute via two Clifford products:
-                    //   P = V · v  (Odd × Odd → Even)
-                    //   result = −(P · Ṽ) extracted vector part
-                    // where Ṽ = (c[0], c[1], c[2], −c[3]).
-                    //
-                    // Optimized inline expansion:
+                    // α(Ṽ) = −Ṽ for odd versors, so this is −Ṽ·v·V. The reverse must
+                    // stay on the left: V·v·Ṽ is only equivalent for pure
+                    // reflections, where Ṽ = V.
                     const x = self.c[0];
                     const y = self.c[1];
                     const z = self.c[2];
@@ -476,22 +485,19 @@ pub fn Versor3Type(comptime Scalar: type) type {
                     const vx = v.v[0];
                     const vy = v.v[1];
                     const vz = v.v[2];
-
-                    // Step 1: P = self · v_as_odd  (Odd × Odd → Even)
-                    // v_as_odd = (vx, vy, vz, 0)
-                    const pa = x * vx + y * vy + z * vz; // scalar
-                    const p1 = x * vy - y * vx + w * vz; // e₁₂
-                    const p2 = x * vz - w * vy - z * vx; // e₁₃
-                    const p3 = w * vx + y * vz - z * vy; // e₂₃
-
-                    // Step 2: −(P · Ṽ) where Ṽ = (x, y, z, −w)
-                    // P(even) × Ṽ(odd) → Odd, then negate.
-                    // Using Even(pa,p1,p2,p3) × Odd(x, y, z, −w) → Odd
                     const nw = -w;
+
+                    // Q = Ṽ·v
+                    const qa = x * vx + y * vy + z * vz; // scalar
+                    const q1 = x * vy - y * vx + nw * vz; // e₁₂
+                    const q2 = x * vz - nw * vy - z * vx; // e₁₃
+                    const q3 = nw * vx + y * vz - z * vy; // e₂₃
+
+                    // −(Q·V), negated vector part
                     return .{ .v = .{
-                        -(pa * x + p1 * y + p2 * z - p3 * nw),
-                        -(pa * y - p1 * x + p2 * nw + p3 * z),
-                        -(pa * z - p1 * nw - p2 * x - p3 * y),
+                        -(qa * x + q1 * y + q2 * z - q3 * w),
+                        -(qa * y - q1 * x + q2 * w + q3 * z),
+                        -(qa * z - q1 * w - q2 * x - q3 * y),
                     } };
                 },
             };
@@ -510,6 +516,21 @@ pub fn Versor3Type(comptime Scalar: type) type {
             };
         }
 
+        /// Compares components and parity for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return a.parity == b.parity and a.c[0] == b.c[0] and a.c[1] == b.c[1] and
+                a.c[2] == b.c[2] and a.c[3] == b.c[3];
+        }
+
+        /// Compares components and parity using the absolute tolerance.
+        pub inline fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            return a.parity == b.parity and
+                math.approxEqAbs(Scalar, a.c[0], b.c[0], tolerance) and
+                math.approxEqAbs(Scalar, a.c[1], b.c[1], tolerance) and
+                math.approxEqAbs(Scalar, a.c[2], b.c[2], tolerance) and
+                math.approxEqAbs(Scalar, a.c[3], b.c[3], tolerance);
+        }
+
         // -----------------------------------------------------------------
         // Normalization
         // -----------------------------------------------------------------
@@ -519,14 +540,16 @@ pub fn Versor3Type(comptime Scalar: type) type {
             return self.c[0] * self.c[0] + self.c[1] * self.c[1] + self.c[2] * self.c[2] + self.c[3] * self.c[3];
         }
 
-        /// Returns null for zero or non-finite coefficients.
-        pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(4, Scalar).fromArray(self.c).normalizeChecked() orelse return null;
+        /// Normalize to unit length. Returns identity when the input cannot be normalized.
+        pub fn normalize(self: Self) Self {
+            const unit = VecType(4, Scalar).fromArray(self.c).normalize();
+            if (unit.eql(.zero)) return .identity;
             return .{ .c = unit.v, .parity = self.parity };
         }
 
-        /// Normalize to unit length. Requires finite, nonzero coefficients.
-        pub inline fn normalize(self: Self) Self {
+        /// Normalize without overflow, underflow, or zero-length guards.
+        /// Prefer `normalize` unless the input is known to be safe.
+        pub inline fn normalizeUnchecked(self: Self) Self {
             const inv_len = 1.0 / @sqrt(self.lenSqr());
             return .{
                 .c = .{ self.c[0] * inv_len, self.c[1] * inv_len, self.c[2] * inv_len, self.c[3] * inv_len },
@@ -578,14 +601,39 @@ pub fn Versor3Type(comptime Scalar: type) type {
                     } };
                 },
                 .odd => {
-                    // Build matrix by applying the versor to each basis vector.
-                    const e1 = self.apply(Vec3S.init(1, 0, 0));
-                    const e2 = self.apply(Vec3S.init(0, 1, 0));
-                    const e3 = self.apply(Vec3S.init(0, 0, 1));
+                    // Closed form of −Ṽ·v·V for V = n + t·I. Entries are
+                    // row-major; the struct stores columns.
+                    const x = self.c[0];
+                    const y = self.c[1];
+                    const z = self.c[2];
+                    const t = self.c[3];
+
+                    const xx = x * x;
+                    const yy = y * y;
+                    const zz = z * z;
+                    const tt = t * t;
+                    const xy = x * y;
+                    const xz = x * z;
+                    const yz = y * z;
+                    const tx = t * x;
+                    const ty = t * y;
+                    const tz = t * z;
+
+                    // Row-major entries of the transformation matrix.
+                    const m00 = -xx + yy + zz - tt;
+                    const m01 = -2 * (xy + tz);
+                    const m02 = -2 * (xz - ty);
+                    const m10 = -2 * (xy - tz);
+                    const m11 = xx - yy + zz - tt;
+                    const m12 = -2 * (yz + tx);
+                    const m20 = -2 * (xz + ty);
+                    const m21 = -2 * (yz - tx);
+                    const m22 = xx + yy - zz - tt;
+
                     return .{ .m = .{
-                        .{ e1.v[0], e1.v[1], e1.v[2] },
-                        .{ e2.v[0], e2.v[1], e2.v[2] },
-                        .{ e3.v[0], e3.v[1], e3.v[2] },
+                        .{ m00, m10, m20 },
+                        .{ m01, m11, m21 },
+                        .{ m02, m12, m22 },
                     } };
                 },
             };
@@ -614,9 +662,9 @@ pub fn Versor3Type(comptime Scalar: type) type {
         // Interpolation (within same parity)
         // -----------------------------------------------------------------
 
-        /// Normalized linear interpolation. Both versors must have the same parity.
-        pub inline fn nlerp(from: Self, to: Self, t: Scalar) Self {
-            std.debug.assert(from.parity == to.parity);
+        /// Normalized linear interpolation. Returns null when the parities differ.
+        pub inline fn nlerp(from: Self, to: Self, t: Scalar) ?Self {
+            if (from.parity != to.parity) return null;
             var to_adj = to;
             const d = from.c[0] * to.c[0] + from.c[1] * to.c[1] + from.c[2] * to.c[2] + from.c[3] * to.c[3];
             if (d < 0) {
@@ -633,16 +681,18 @@ pub fn Versor3Type(comptime Scalar: type) type {
             }).normalize();
         }
 
-        /// Spherical linear interpolation. Both versors must have the same parity.
-        pub inline fn slerp(from: Self, to: Self, t: Scalar) Self {
-            std.debug.assert(from.parity == to.parity);
+        /// Spherical linear interpolation. Returns null when the parities differ.
+        pub inline fn slerp(from: Self, to: Self, t: Scalar) ?Self {
+            if (from.parity != to.parity) return null;
             var d = from.c[0] * to.c[0] + from.c[1] * to.c[1] + from.c[2] * to.c[2] + from.c[3] * to.c[3];
             var to_adj = to;
             if (d < 0) {
                 d = -d;
                 to_adj = .{ .c = .{ -to.c[0], -to.c[1], -to.c[2], -to.c[3] }, .parity = to.parity };
             }
-            if (d > 0.9995) {
+            // Fall back to nlerp when versors are nearly parallel: acos precision degrades near d=1.
+            const nlerp_cutoff: Scalar = 1.0 - math.sqrt(math.floatEps(Scalar));
+            if (d > nlerp_cutoff) {
                 return nlerp(from, to_adj, t);
             }
             const theta = math.acos(d);
@@ -664,6 +714,7 @@ pub fn Versor3Type(comptime Scalar: type) type {
 
 const Vec2 = VecType(2, f32);
 const Vec3 = VecType(3, f32);
+const Mat3 = MatType(3, f32);
 const Rot2 = Rot2Type(f32);
 const Rot3 = Rot3Type(f32);
 const Versor2 = Versor2Type(f32);
@@ -671,10 +722,33 @@ const Versor3 = Versor3Type(f32);
 const eps_normal: f32 = @sqrt(math.floatEps(f32));
 const eps_loose: f32 = 1e-3;
 
+test "versor normalize is safe by default" {
+    const big2: Versor2 = .{ .c = .{ 1.0e30, 0 }, .parity = .even };
+    try std.testing.expectApproxEqAbs(@as(f32, 1), big2.normalize().c[0], 1e-6);
+    try std.testing.expectEqual(Versor2.identity, (Versor2{ .c = .{ 0, 0 }, .parity = .even }).normalize());
+
+    const big3: Versor3 = .{ .c = .{ 1.0e30, 0, 0, 0 }, .parity = .even };
+    try std.testing.expectApproxEqAbs(@as(f32, 1), big3.normalize().c[0], 1e-6);
+    try std.testing.expectEqual(Versor3.identity, (Versor3{ .c = .{ 0, 0, 0, 0 }, .parity = .even }).normalize());
+}
+
+test "versor equality requires matching parity" {
+    const even: Versor2 = .{ .c = .{ 1, 0 }, .parity = .even };
+    const same_coeffs_odd: Versor2 = .{ .c = .{ 1, 0 }, .parity = .odd };
+    try std.testing.expect(even.eql(even));
+    try std.testing.expect(!even.eql(same_coeffs_odd));
+    try std.testing.expect(!even.approxEql(same_coeffs_odd, 1e-3));
+
+    const v3: Versor3 = .{ .c = .{ 0.5, -0.5, 0.5, -0.5 }, .parity = .even };
+    try std.testing.expect(v3.eql(v3));
+    try std.testing.expect(v3.approxEql(.{ .c = .{ 0.5, -0.5, 0.5, -0.5 }, .parity = .even }, 0));
+    try std.testing.expect(!v3.approxEql(.{ .c = .{ 0.5, -0.5, 0.5, 0.5 }, .parity = .even }, 1e-3));
+}
+
 test "Versor2: identity" {
     const v = Vec2.init(3, 4);
     const result = Versor2.identity.apply(v);
-    try std.testing.expect(result.approxEqAbs(v, eps_normal));
+    try std.testing.expect(result.approxEql(v, eps_normal));
 }
 
 test "Versor2: rotation matches Rot2" {
@@ -685,7 +759,7 @@ test "Versor2: rotation matches Rot2" {
     const rot = Rot2.fromAngle(angle);
     const versor = Versor2.fromAngle(angle);
 
-    try std.testing.expect(rot.rotate(v).approxEqAbs(versor.apply(v), eps_normal));
+    try std.testing.expect(rot.rotate(v).approxEql(versor.apply(v), eps_normal));
 }
 
 test "Versor2: reflection across Y axis" {
@@ -693,14 +767,14 @@ test "Versor2: reflection across Y axis" {
     const refl = Versor2.fromReflection(Vec2.init(1, 0));
     const v = Vec2.init(3, 4);
     const result = refl.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec2.init(-3, 4), eps_normal));
+    try std.testing.expect(result.approxEql(Vec2.init(-3, 4), eps_normal));
     try std.testing.expectEqual(Versor2.Parity.odd, refl.parity);
 }
 
 test "Versor2: reflection across X axis" {
     const refl = Versor2.fromReflection(Vec2.init(0, 1));
     const result = refl.apply(Vec2.init(3, 4));
-    try std.testing.expect(result.approxEqAbs(Vec2.init(3, -4), eps_normal));
+    try std.testing.expect(result.approxEql(Vec2.init(3, -4), eps_normal));
 }
 
 test "Versor2: two reflections compose to rotation" {
@@ -712,7 +786,7 @@ test "Versor2: two reflections compose to rotation" {
 
     const v = Vec2.init(3, 4);
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec2.init(-3, -4), eps_normal));
+    try std.testing.expect(result.approxEql(Vec2.init(-3, -4), eps_normal));
 }
 
 test "Versor2: mul applies b first then a" {
@@ -724,7 +798,7 @@ test "Versor2: mul applies b first then a" {
     const step1 = refl.apply(v); // (-1, 0)
     const step2 = rot.apply(step1); // (0, -1)
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(step2, eps_normal));
+    try std.testing.expect(result.approxEql(step2, eps_normal));
 }
 
 test "Versor2: roundtrip toRotor/fromRotor" {
@@ -740,7 +814,7 @@ test "Versor2: toMat2 rotation" {
     const angle: f32 = math.pi / 4.0;
     const versor = Versor2.fromAngle(angle);
     const rot = Rot2.fromAngle(angle);
-    try std.testing.expect(versor.toMat2().approxEqAbs(rot.toMat2(), eps_normal));
+    try std.testing.expect(versor.toMat2().approxEql(rot.toMat2(), eps_normal));
 }
 
 test "Versor2: toMat2 reflection" {
@@ -754,17 +828,17 @@ test "Versor2: toMat2 reflection" {
 test "Versor2: slerp endpoints" {
     const r0 = Versor2.fromAngle(0);
     const r1 = Versor2.fromAngle(math.pi / 2.0);
-    const s0 = Versor2.slerp(r0, r1, 0);
-    const s1 = Versor2.slerp(r0, r1, 1);
+    const s0 = Versor2.slerp(r0, r1, 0).?;
+    const s1 = Versor2.slerp(r0, r1, 1).?;
     const v = Vec2.init(1, 0);
-    try std.testing.expect(s0.apply(v).approxEqAbs(r0.apply(v), eps_normal));
-    try std.testing.expect(s1.apply(v).approxEqAbs(r1.apply(v), eps_normal));
+    try std.testing.expect(s0.apply(v).approxEql(r0.apply(v), eps_normal));
+    try std.testing.expect(s1.apply(v).approxEql(r1.apply(v), eps_normal));
 }
 
 test "Versor2: slerp between reflections" {
     const r0 = Versor2.fromReflection(Vec2.init(1, 0));
     const r1 = Versor2.fromReflection(Vec2.init(0, 1));
-    const mid = Versor2.slerp(r0, r1, 0.5);
+    const mid = Versor2.slerp(r0, r1, 0.5).?;
     try std.testing.expectEqual(Versor2.Parity.odd, mid.parity);
     // Midpoint should be unit length
     try std.testing.expect(@abs(mid.lenSqr() - @as(f32, 1.0)) <= eps_normal);
@@ -773,7 +847,7 @@ test "Versor2: slerp between reflections" {
 test "Versor3: identity" {
     const v = Vec3.init(3, 4, 5);
     const result = Versor3.identity.apply(v);
-    try std.testing.expect(result.approxEqAbs(v, eps_normal));
+    try std.testing.expect(result.approxEql(v, eps_normal));
 }
 
 test "Versor3: rotation matches Rot3" {
@@ -785,7 +859,7 @@ test "Versor3: rotation matches Rot3" {
     const rot = Rot3.fromAxisAngle(angle, axis);
     const versor = Versor3.fromRotor(rot);
 
-    try std.testing.expect(rot.rotate(v).approxEqAbs(versor.apply(v), eps_normal));
+    try std.testing.expect(rot.rotate(v).approxEql(versor.apply(v), eps_normal));
 }
 
 test "Versor3: fromAxisAngle matches Rot3 rotation" {
@@ -796,31 +870,31 @@ test "Versor3: fromAxisAngle matches Rot3 rotation" {
     // 90° around Y: (1,0,0) → (0,0,-1)
     const versor = Versor3.fromAxisAngle(pi / 2.0, axis);
     const result = versor.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec3.init(0, 0, -1), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(0, 0, -1), eps_normal));
 
     // Also verify via Rot3
     const rot = Rot3.fromAxisAngle(pi / 2.0, axis);
-    try std.testing.expect(result.approxEqAbs(rot.rotate(v), eps_normal));
+    try std.testing.expect(result.approxEql(rot.rotate(v), eps_normal));
 }
 
 test "Versor3: reflection across YZ plane" {
     const refl = Versor3.fromReflection(Vec3.init(1, 0, 0));
     const v = Vec3.init(3, 4, 5);
     const result = refl.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec3.init(-3, 4, 5), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(-3, 4, 5), eps_normal));
     try std.testing.expectEqual(Versor3.Parity.odd, refl.parity);
 }
 
 test "Versor3: reflection across XZ plane" {
     const refl = Versor3.fromReflection(Vec3.init(0, 1, 0));
     const result = refl.apply(Vec3.init(3, 4, 5));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(3, -4, 5), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(3, -4, 5), eps_normal));
 }
 
 test "Versor3: reflection across XY plane" {
     const refl = Versor3.fromReflection(Vec3.init(0, 0, 1));
     const result = refl.apply(Vec3.init(3, 4, 5));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(3, 4, -5), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(3, 4, -5), eps_normal));
 }
 
 test "Versor3: two reflections compose to rotation" {
@@ -832,7 +906,7 @@ test "Versor3: two reflections compose to rotation" {
     // Two perpendicular reflections = 180° rotation around Z
     const v = Vec3.init(1, 0, 0);
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(Vec3.init(-1, 0, 0), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(-1, 0, 0), eps_normal));
 }
 
 test "Versor3: mul applies b first then a" {
@@ -844,7 +918,7 @@ test "Versor3: mul applies b first then a" {
     const step1 = refl.apply(v);
     const step2 = rot.apply(step1);
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(step2, eps_normal));
+    try std.testing.expect(result.approxEql(step2, eps_normal));
 }
 
 test "Versor3: three-way composition" {
@@ -860,7 +934,7 @@ test "Versor3: three-way composition" {
     const step2 = r2.apply(step1);
     const step3 = r3.apply(step2);
     const result = composed.apply(v);
-    try std.testing.expect(result.approxEqAbs(step3, eps_loose));
+    try std.testing.expect(result.approxEql(step3, eps_loose));
 }
 
 test "Versor3: roundtrip toRotor/fromRotor" {
@@ -885,7 +959,7 @@ test "Versor3: toMat3 rotation matches Rot3" {
     const angle: f32 = math.pi / 3.0;
     const versor = Versor3.fromAxisAngle(angle, axis);
     const rot = Rot3.fromAxisAngle(angle, axis);
-    try std.testing.expect(versor.toMat3().approxEqAbs(rot.toMat3(), eps_normal));
+    try std.testing.expect(versor.toMat3().approxEql(rot.toMat3(), eps_normal));
 }
 
 test "Versor3: toMat3 reflection has det = -1" {
@@ -910,7 +984,7 @@ test "Versor3: reverse inverts transformation" {
     const v = Vec3.init(1, 2, 3);
     const forward = versor.apply(v);
     const back = versor.reverse().apply(forward);
-    try std.testing.expect(back.approxEqAbs(v, eps_normal));
+    try std.testing.expect(back.approxEql(v, eps_normal));
 }
 
 test "Versor3: reverse inverts reflection" {
@@ -918,24 +992,62 @@ test "Versor3: reverse inverts reflection" {
     const v = Vec3.init(1, 2, 3);
     const forward = refl.apply(v);
     const back = refl.reverse().apply(forward);
-    try std.testing.expect(back.approxEqAbs(v, eps_normal));
+    try std.testing.expect(back.approxEql(v, eps_normal));
 }
 
 test "Versor3: slerp endpoints" {
     const r0 = Versor3.fromAxisAngle(0, Vec3.init(0, 1, 0));
     const r1 = Versor3.fromAxisAngle(math.pi / 2.0, Vec3.init(0, 1, 0));
-    const s1 = Versor3.slerp(r0, r1, 1);
+    const s1 = Versor3.slerp(r0, r1, 1).?;
     // At t=1, should match r1
     const v = Vec3.init(1, 0, 0);
-    try std.testing.expect(s1.apply(v).approxEqAbs(r1.apply(v), eps_normal));
+    try std.testing.expect(s1.apply(v).approxEql(r1.apply(v), eps_normal));
 }
 
 test "Versor3: slerp between reflections" {
     const r0 = Versor3.fromReflection(Vec3.init(1, 0, 0));
     const r1 = Versor3.fromReflection(Vec3.init(0, 1, 0));
-    const mid = Versor3.slerp(r0, r1, 0.5);
+    const mid = Versor3.slerp(r0, r1, 0.5).?;
     try std.testing.expectEqual(Versor3.Parity.odd, mid.parity);
     try std.testing.expect(@abs(mid.lenSqr() - @as(f32, 1.0)) <= eps_normal);
+}
+
+test "Versor3: toMat3 odd closed form matches apply and is orthogonal" {
+    const n = Vec3.init(1, 2, 3).normalize();
+    const rot = Versor3.fromRotor(Rot3.fromAxisAngle(0.7, Vec3.init(0, 1, 0)));
+
+    const cases = [_]Versor3{
+        Versor3.fromReflection(Vec3.unit(0)),
+        Versor3.fromReflection(n),
+        rot.mul(Versor3.fromReflection(Vec3.unit(2))), // rotoreflection, c[3] != 0
+        Versor3.fromReflection(n).mul(rot),
+    };
+
+    for (cases) |v| {
+        try std.testing.expectEqual(Versor3.Parity.odd, v.parity);
+        const m = v.toMat3();
+        inline for (0..3) |axis| {
+            const basis = Vec3.unit(axis);
+            try std.testing.expect(m.mulVec(basis).approxEql(v.apply(basis), 1e-6));
+        }
+        const p = Vec3.init(1.5, -2, 0.5);
+        try std.testing.expect(m.mulVec(p).approxEql(v.apply(p), 1e-6));
+        try std.testing.expect(m.transpose().mul(m).approxEql(Mat3.identity, 1e-6));
+        try std.testing.expectApproxEqAbs(@as(f32, -1), m.det(), 1e-6);
+        try std.testing.expectApproxEqAbs(v.lenSqr(), @as(f32, 1), 1e-6);
+    }
+}
+
+test "versor interpolation rejects mismatched parity" {
+    const rot: Versor2 = .{ .c = .{ 1, 0 }, .parity = .even };
+    const refl: Versor2 = .{ .c = .{ 1, 0 }, .parity = .odd };
+    try std.testing.expectEqual(null, Versor2.slerp(rot, refl, 0.5));
+    try std.testing.expectEqual(null, Versor2.nlerp(rot, refl, 0.5));
+
+    const rot3: Versor3 = .{ .c = .{ 1, 0, 0, 0 }, .parity = .even };
+    const refl3: Versor3 = .{ .c = .{ 1, 0, 0, 0 }, .parity = .odd };
+    try std.testing.expectEqual(null, Versor3.slerp(rot3, refl3, 0.5));
+    try std.testing.expectEqual(null, Versor3.nlerp(rot3, refl3, 0.5));
 }
 
 test "Versor3: det" {

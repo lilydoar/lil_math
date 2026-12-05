@@ -7,11 +7,11 @@
 //!   - Projection depth maps to [0, 1] (Vulkan / Metal / SDL3 GPU)
 //!   - Camera looks along -Z in view space; near/far are positive distances
 
-pub const VecType = @import("vec.zig").VecType;
-pub const MatType = @import("mat.zig").MatType;
-pub const MatTypeWithOptions = @import("mat.zig").MatTypeWithOptions;
-pub const MatOptions = @import("mat.zig").MatOptions;
-pub const StorageOrder = @import("mat.zig").StorageOrder;
+pub const VecType = @import("vector.zig").VecType;
+pub const MatType = @import("matrix.zig").MatType;
+pub const MatTypeWithOptions = @import("matrix.zig").MatTypeWithOptions;
+pub const MatOptions = @import("matrix.zig").MatOptions;
+pub const StorageOrder = @import("matrix.zig").StorageOrder;
 pub const Rot2Type = @import("rotor.zig").Rot2Type;
 pub const Rot3Type = @import("rotor.zig").Rot3Type;
 pub const Versor2Type = @import("versor.zig").Versor2Type;
@@ -56,8 +56,11 @@ pub const Mirror3 = Mirror3Type(f32);
 pub const Mirror2d = Mirror2Type(f64);
 pub const Mirror3d = Mirror3Type(f64);
 
-pub const Transform = TransformType(f32);
-pub const Transformd = TransformType(f64);
+pub const Transform2 = TransformType(2, f32);
+pub const Transform3 = TransformType(3, f32);
+
+pub const Transform2d = TransformType(2, f64);
+pub const Transform3d = TransformType(3, f64);
 
 pub const Versor2 = Versor2Type(f32);
 pub const Versor3 = Versor3Type(f32);
@@ -66,8 +69,8 @@ pub const Versor2d = Versor2Type(f64);
 pub const Versor3d = Versor3Type(f64);
 
 test {
-    _ = @import("vec.zig");
-    _ = @import("mat.zig");
+    _ = @import("vector.zig");
+    _ = @import("matrix.zig");
     _ = @import("rotor.zig");
     _ = @import("versor.zig");
     _ = @import("mirror.zig");

@@ -2,8 +2,7 @@ const std = @import("std");
 const math = std.math;
 const linalg = @import("../linalg/root.zig");
 const RayType = @import("ray.zig").RayType;
-const hit_interval = @import("hit_interval.zig");
-const HitIntervalType = hit_interval.HitIntervalType;
+const HitIntervalType = @import("hit_interval.zig").HitIntervalType;
 
 /// Axis-aligned bounding box in n-dimensional space.
 pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
@@ -100,7 +99,7 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
 
         /// Returns the forward portion of the intersection, clipped to t >= 0.
         pub fn intersectRay(self: Self, ray: RayType(n, Scalar)) ?HitIntervalType(Scalar) {
-            return hit_interval.clipForward(Scalar, self.intersectLine(ray) orelse return null);
+            return (self.intersectLine(ray) orelse return null).clipForward();
         }
 
         /// Returns the first parameter of the forward intersection.
@@ -125,8 +124,9 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
                     if (origin < min or origin > max) return null;
                     continue;
                 }
-                const lo = (min - origin) / dir;
-                const hi = (max - origin) / dir;
+                const inv_dir = 1 / dir;
+                const lo = (min - origin) * inv_dir;
+                const hi = (max - origin) * inv_dir;
                 entry = @max(entry, @min(lo, hi));
                 exit = @min(exit, @max(lo, hi));
                 if (exit < entry) return null;
@@ -170,36 +170,36 @@ test "Aabb: intersects" {
 
 test "Aabb: center, size, halfSize, volume" {
     const box = Aabb3.init(Vec3.init(-1, 0, 2), Vec3.init(3, 4, 8));
-    try std.testing.expect(box.center().approxEqAbs(Vec3.init(1, 2, 5), test_eps));
-    try std.testing.expect(box.size().approxEqAbs(Vec3.init(4, 4, 6), test_eps));
-    try std.testing.expect(box.halfSize().approxEqAbs(Vec3.init(2, 2, 3), test_eps));
+    try std.testing.expect(box.center().approxEql(Vec3.init(1, 2, 5), test_eps));
+    try std.testing.expect(box.size().approxEql(Vec3.init(4, 4, 6), test_eps));
+    try std.testing.expect(box.halfSize().approxEql(Vec3.init(2, 2, 3), test_eps));
     try std.testing.expectEqual(@as(f32, 96), box.volume());
 }
 
 test "Aabb: fromCenterSize" {
     const box = Aabb3.fromCenterSize(Vec3.init(0, 0, 0), Vec3.init(4, 4, 4));
-    try std.testing.expect(box.min.approxEqAbs(Vec3.init(-2, -2, -2), test_eps));
-    try std.testing.expect(box.max.approxEqAbs(Vec3.init(2, 2, 2), test_eps));
+    try std.testing.expect(box.min.approxEql(Vec3.init(-2, -2, -2), test_eps));
+    try std.testing.expect(box.max.approxEql(Vec3.init(2, 2, 2), test_eps));
 }
 
 test "Aabb: expand and merge" {
     const box = Aabb3.init(Vec3.init(0, 0, 0), Vec3.init(1, 1, 1));
     const expanded = box.expand(Vec3.init(-1, 2, 0.5));
-    try std.testing.expect(expanded.min.approxEqAbs(Vec3.init(-1, 0, 0), test_eps));
-    try std.testing.expect(expanded.max.approxEqAbs(Vec3.init(1, 2, 1), test_eps));
+    try std.testing.expect(expanded.min.approxEql(Vec3.init(-1, 0, 0), test_eps));
+    try std.testing.expect(expanded.max.approxEql(Vec3.init(1, 2, 1), test_eps));
 
     const other = Aabb3.init(Vec3.init(-3, -3, -3), Vec3.init(-2, -2, -2));
     const merged = box.merge(other);
-    try std.testing.expect(merged.min.approxEqAbs(Vec3.init(-3, -3, -3), test_eps));
-    try std.testing.expect(merged.max.approxEqAbs(Vec3.init(1, 1, 1), test_eps));
+    try std.testing.expect(merged.min.approxEql(Vec3.init(-3, -3, -3), test_eps));
+    try std.testing.expect(merged.max.approxEql(Vec3.init(1, 1, 1), test_eps));
 }
 
 test "Aabb: closestPoint" {
     const box = Aabb2.init(Vec2.init(0, 0), Vec2.init(4, 4));
     // Inside — returns the point itself
-    try std.testing.expect(box.closestPoint(Vec2.init(2, 2)).approxEqAbs(Vec2.init(2, 2), test_eps));
+    try std.testing.expect(box.closestPoint(Vec2.init(2, 2)).approxEql(Vec2.init(2, 2), test_eps));
     // Outside — clamps
-    try std.testing.expect(box.closestPoint(Vec2.init(-1, 5)).approxEqAbs(Vec2.init(0, 4), test_eps));
+    try std.testing.expect(box.closestPoint(Vec2.init(-1, 5)).approxEql(Vec2.init(0, 4), test_eps));
 }
 
 test "Aabb: intersectsRay hit" {

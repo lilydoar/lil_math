@@ -1,7 +1,7 @@
 const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
-const VecType = @import("vec.zig").VecType;
+const VecType = @import("vector.zig").VecType;
 const Versor2Type = @import("versor.zig").Versor2Type;
 const Versor3Type = @import("versor.zig").Versor3Type;
 
@@ -49,6 +49,17 @@ pub fn Mirror2Type(comptime Scalar: type) type {
         /// Return the underlying odd versor (linear part only, no origin offset).
         pub fn toVersor(self: Self) Versor2S {
             return Versor2S.fromReflection(self.normal);
+        }
+
+        /// Compares normal and origin for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return a.normal.eql(b.normal) and a.origin.eql(b.origin);
+        }
+
+        /// Compares normal and origin using the absolute tolerance.
+        pub inline fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            return a.normal.approxEql(b.normal, tolerance) and
+                a.origin.approxEql(b.origin, tolerance);
         }
     };
 }
@@ -99,6 +110,17 @@ pub fn Mirror3Type(comptime Scalar: type) type {
         pub fn toVersor(self: Self) Versor3S {
             return Versor3S.fromReflection(self.normal);
         }
+
+        /// Compares normal and origin for exact equality.
+        pub inline fn eql(a: Self, b: Self) bool {
+            return a.normal.eql(b.normal) and a.origin.eql(b.origin);
+        }
+
+        /// Compares normal and origin using the absolute tolerance.
+        pub inline fn approxEql(a: Self, b: Self, tolerance: Scalar) bool {
+            return a.normal.approxEql(b.normal, tolerance) and
+                a.origin.approxEql(b.origin, tolerance);
+        }
     };
 }
 
@@ -111,20 +133,20 @@ const eps_normal: f32 = @sqrt(math.floatEps(f32));
 test "Mirror2: acrossY reflects X" {
     const m = Mirror2.acrossY;
     const result = m.applyPoint(Vec2.init(3, 4));
-    try std.testing.expect(result.approxEqAbs(Vec2.init(-3, 4), eps_normal));
+    try std.testing.expect(result.approxEql(Vec2.init(-3, 4), eps_normal));
 }
 
 test "Mirror2: acrossX reflects Y" {
     const m = Mirror2.acrossX;
     const result = m.applyPoint(Vec2.init(3, 4));
-    try std.testing.expect(result.approxEqAbs(Vec2.init(3, -4), eps_normal));
+    try std.testing.expect(result.approxEql(Vec2.init(3, -4), eps_normal));
 }
 
 test "Mirror2: offset origin" {
     const m = Mirror2.fromPlane(Vec2.init(1, 0), Vec2.init(5, 0));
     const result = m.applyPoint(Vec2.init(3, 7));
     // 3 is 2 left of X=5, reflected to X=7
-    try std.testing.expect(result.approxEqAbs(Vec2.init(7, 7), eps_normal));
+    try std.testing.expect(result.approxEql(Vec2.init(7, 7), eps_normal));
 }
 
 test "Mirror2: toVersor matches applyDir" {
@@ -132,25 +154,34 @@ test "Mirror2: toVersor matches applyDir" {
     const m = Mirror2.fromNormal(Vec2.init(s2, s2));
     const versor = m.toVersor();
     const v = Vec2.init(1, 0);
-    try std.testing.expect(m.applyDir(v).approxEqAbs(versor.apply(v), eps_normal));
+    try std.testing.expect(m.applyDir(v).approxEql(versor.apply(v), eps_normal));
+}
+
+test "Mirror: equality includes the origin" {
+    const m = Mirror3.fromPlane(Vec3.unit(0), Vec3.init(5, 0, 0));
+    const shifted = Mirror3.fromPlane(Vec3.unit(0), Vec3.init(6, 0, 0));
+    try std.testing.expect(m.eql(m));
+    try std.testing.expect(!m.eql(shifted));
+    try std.testing.expect(m.approxEql(shifted, 1.5));
+    try std.testing.expect(!m.approxEql(shifted, 0.5));
 }
 
 test "Mirror3: acrossYZ reflects X" {
     const m = Mirror3.acrossYZ;
     const result = m.applyPoint(Vec3.init(3, 4, 5));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(-3, 4, 5), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(-3, 4, 5), eps_normal));
 }
 
 test "Mirror3: acrossXZ reflects Y" {
     const m = Mirror3.acrossXZ;
     const result = m.applyPoint(Vec3.init(3, 4, 5));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(3, -4, 5), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(3, -4, 5), eps_normal));
 }
 
 test "Mirror3: acrossXY reflects Z" {
     const m = Mirror3.acrossXY;
     const result = m.applyPoint(Vec3.init(3, 4, 5));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(3, 4, -5), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(3, 4, -5), eps_normal));
 }
 
 test "Mirror3: offset origin" {
@@ -158,20 +189,20 @@ test "Mirror3: offset origin" {
     const m = Mirror3.fromPlane(Vec3.init(0, 1, 0), Vec3.init(0, 5, 0));
     const result = m.applyPoint(Vec3.init(1, 3, 0));
     // 3 is 2 below Y=5, so reflected to Y=7
-    try std.testing.expect(result.approxEqAbs(Vec3.init(1, 7, 0), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(1, 7, 0), eps_normal));
 }
 
 test "Mirror3: applyDir ignores origin" {
     const m = Mirror3.fromPlane(Vec3.init(1, 0, 0), Vec3.init(100, 0, 0));
     const result = m.applyDir(Vec3.init(1, 0, 0));
-    try std.testing.expect(result.approxEqAbs(Vec3.init(-1, 0, 0), eps_normal));
+    try std.testing.expect(result.approxEql(Vec3.init(-1, 0, 0), eps_normal));
 }
 
 test "Mirror3: double reflection is identity" {
     const m = Mirror3.fromNormal(Vec3.init(0, 0, 1));
     const v = Vec3.init(3, 4, 5);
     const result = m.applyPoint(m.applyPoint(v));
-    try std.testing.expect(result.approxEqAbs(v, eps_normal));
+    try std.testing.expect(result.approxEql(v, eps_normal));
 }
 
 test "Mirror3: toVersor matches applyDir" {
@@ -179,7 +210,7 @@ test "Mirror3: toVersor matches applyDir" {
     const m = Mirror3.fromNormal(Vec3.init(s2, s2, 0));
     const versor = m.toVersor();
     const v = Vec3.init(1, 0, 0);
-    try std.testing.expect(m.applyDir(v).approxEqAbs(versor.apply(v), eps_normal));
+    try std.testing.expect(m.applyDir(v).approxEql(versor.apply(v), eps_normal));
 }
 
 test "Mirror3: preserves length" {
