@@ -8,12 +8,12 @@
 //!   - Camera looks along -Z in view space; near/far are positive distances
 
 pub const VecType = @import("vec.zig").VecType;
-pub const SquareMatType = @import("mat.zig").SquareMatType;
-pub const SquareMatTypeWithOptions = @import("mat.zig").SquareMatTypeWithOptions;
+pub const MatType = @import("mat.zig").MatType;
+pub const MatTypeWithOptions = @import("mat.zig").MatTypeWithOptions;
 pub const MatOptions = @import("mat.zig").MatOptions;
 pub const StorageOrder = @import("mat.zig").StorageOrder;
-pub const Rotor2Type = @import("rotor.zig").Rotor2Type;
-pub const Rotor3Type = @import("rotor.zig").Rotor3Type;
+pub const Rot2Type = @import("rotor.zig").Rot2Type;
+pub const Rot3Type = @import("rotor.zig").Rot3Type;
 pub const Versor2Type = @import("versor.zig").Versor2Type;
 pub const Versor3Type = @import("versor.zig").Versor3Type;
 pub const Mirror2Type = @import("mirror.zig").Mirror2Type;
@@ -36,19 +36,19 @@ pub const Vec2u = VecType(2, u32);
 pub const Vec3u = VecType(3, u32);
 pub const Vec4u = VecType(4, u32);
 
-pub const Mat2 = SquareMatType(2, f32);
-pub const Mat3 = SquareMatType(3, f32);
-pub const Mat4 = SquareMatType(4, f32);
+pub const Mat2 = MatType(2, f32);
+pub const Mat3 = MatType(3, f32);
+pub const Mat4 = MatType(4, f32);
 
-pub const Mat2d = SquareMatType(2, f64);
-pub const Mat3d = SquareMatType(3, f64);
-pub const Mat4d = SquareMatType(4, f64);
+pub const Mat2d = MatType(2, f64);
+pub const Mat3d = MatType(3, f64);
+pub const Mat4d = MatType(4, f64);
 
-pub const Rot2 = Rotor2Type(f32);
-pub const Rot3 = Rotor3Type(f32);
+pub const Rot2 = Rot2Type(f32);
+pub const Rot3 = Rot3Type(f32);
 
-pub const Rot2d = Rotor2Type(f64);
-pub const Rot3d = Rotor3Type(f64);
+pub const Rot2d = Rot2Type(f64);
+pub const Rot3d = Rot3Type(f64);
 
 pub const Mirror2 = Mirror2Type(f32);
 pub const Mirror3 = Mirror3Type(f32);

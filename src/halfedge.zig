@@ -9,7 +9,14 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 /// Typed index into the half-edge array.
-pub const HalfEdgeId = struct { idx: u32 };
+pub const HalfEdgeId = struct {
+    idx: u32,
+
+    /// Returns the twin of this half-edge. Twins occupy consecutive even/odd indices.
+    pub inline fn twin(self: HalfEdgeId) HalfEdgeId {
+        return .{ .idx = self.idx ^ 1 };
+    }
+};
 /// Typed index into the vertex array.
 pub const VertexId = struct { idx: u32 };
 /// Typed index into the face array.
@@ -62,14 +69,9 @@ pub const HalfEdgeMesh = struct {
 
     // ── Queries ──────────────────────────────────────────────────────
 
-    /// Returns the twin of a half-edge. Twins occupy consecutive even/odd indices.
-    pub inline fn twin(e: HalfEdgeId) HalfEdgeId {
-        return .{ .idx = e.idx ^ 1 };
-    }
-
     /// Returns the vertex this half-edge originates from.
     pub fn edgeOrigin(self: *const HalfEdgeMesh, e: HalfEdgeId) VertexId {
-        return self.half_edges[twin(e).idx].vertex.?;
+        return self.half_edges[e.twin().idx].vertex.?;
     }
 
     /// Returns the vertex this half-edge points to.
@@ -174,7 +176,7 @@ pub const HalfEdgeMesh = struct {
             const result = self.current orelse return null;
             if (self.started and result.idx == self.start.?.idx) return null;
             self.started = true;
-            const t = twin(result);
+            const t = result.twin();
             const n = self.mesh.half_edges[t.idx].next.?;
             self.current = n;
             return result;
@@ -228,10 +230,6 @@ pub const HalfEdgeMesh = struct {
 
         pub const AddFaceError = Allocator.Error || error{ InvalidFace, InvalidVertex, DuplicateDirectedEdge };
         pub const FinalizeError = Allocator.Error || error{NonManifoldVertex};
-
-        pub fn init() Builder {
-            return .empty;
-        }
 
         /// Discards the builder without producing a mesh.
         /// Frees all internal state.
@@ -323,10 +321,10 @@ pub const HalfEdgeMesh = struct {
         fn linkBoundaries(edges: []HalfEdge, vertices: []Vertex) void {
             for (edges, 0..) |*he, i| {
                 if (he.face != null) continue;
-                const interior = twin(.{ .idx = @intCast(i) });
+                const interior = (HalfEdgeId{ .idx = @intCast(i) }).twin();
                 var cursor = interior;
                 while (true) {
-                    const candidate = twin(prevOnFace(edges, cursor));
+                    const candidate = prevOnFace(edges, cursor).twin();
                     if (edges[candidate.idx].face == null) {
                         he.next = candidate;
                         break;
@@ -355,7 +353,7 @@ pub const HalfEdgeMesh = struct {
             self.half_edges.appendAssumeCapacity(.{ .vertex = to, .face = null, .next = null });
             self.half_edges.appendAssumeCapacity(.{ .vertex = from, .face = null, .next = null });
             self.edge_lookup.putAssumeCapacityNoClobber(key, edge);
-            self.edge_lookup.putAssumeCapacityNoClobber(.{ .from = to, .to = from }, twin(edge));
+            self.edge_lookup.putAssumeCapacityNoClobber(.{ .from = to, .to = from }, edge.twin());
         }
 
         fn prevOnFace(edges: []const HalfEdge, e: HalfEdgeId) HalfEdgeId {
@@ -375,7 +373,7 @@ const testing = std.testing;
 
 test "single triangle" {
     const allocator = testing.allocator;
-    var builder = HalfEdgeMesh.Builder.init();
+    var builder: HalfEdgeMesh.Builder = .empty;
 
     const v0 = try builder.addVertex(allocator);
     const v1 = try builder.addVertex(allocator);
@@ -414,17 +412,17 @@ test "single triangle" {
 test "twin XOR" {
     for (0..20) |i| {
         const e: HalfEdgeId = .{ .idx = @intCast(i) };
-        try testing.expectEqual(e, HalfEdgeMesh.twin(HalfEdgeMesh.twin(e)));
+        try testing.expectEqual(e, e.twin().twin());
     }
-    try testing.expectEqual(HalfEdgeId{ .idx = 1 }, HalfEdgeMesh.twin(.{ .idx = 0 }));
-    try testing.expectEqual(HalfEdgeId{ .idx = 0 }, HalfEdgeMesh.twin(.{ .idx = 1 }));
-    try testing.expectEqual(HalfEdgeId{ .idx = 3 }, HalfEdgeMesh.twin(.{ .idx = 2 }));
-    try testing.expectEqual(HalfEdgeId{ .idx = 2 }, HalfEdgeMesh.twin(.{ .idx = 3 }));
+    try testing.expectEqual(HalfEdgeId{ .idx = 1 }, (HalfEdgeId{ .idx = 0 }).twin());
+    try testing.expectEqual(HalfEdgeId{ .idx = 0 }, (HalfEdgeId{ .idx = 1 }).twin());
+    try testing.expectEqual(HalfEdgeId{ .idx = 3 }, (HalfEdgeId{ .idx = 2 }).twin());
+    try testing.expectEqual(HalfEdgeId{ .idx = 2 }, (HalfEdgeId{ .idx = 3 }).twin());
 }
 
 test "two triangles sharing an edge" {
     const allocator = testing.allocator;
-    var builder = HalfEdgeMesh.Builder.init();
+    var builder: HalfEdgeMesh.Builder = .empty;
 
     const v0 = try builder.addVertex(allocator);
     const v1 = try builder.addVertex(allocator);
@@ -456,7 +454,7 @@ test "two triangles sharing an edge" {
 
 test "quad from two triangles — boundary loop" {
     const allocator = testing.allocator;
-    var builder = HalfEdgeMesh.Builder.init();
+    var builder: HalfEdgeMesh.Builder = .empty;
 
     const v0 = try builder.addVertex(allocator);
     const v1 = try builder.addVertex(allocator);
@@ -494,7 +492,7 @@ test "quad from two triangles — boundary loop" {
 
 test "tetrahedron — closed mesh" {
     const allocator = testing.allocator;
-    var builder = HalfEdgeMesh.Builder.init();
+    var builder: HalfEdgeMesh.Builder = .empty;
 
     const v0 = try builder.addVertex(allocator);
     const v1 = try builder.addVertex(allocator);

@@ -49,14 +49,14 @@ Compose a transform with `Mat4` helpers, then apply it to a point:
 
 ```zig
 const model = math.Mat4.translation(math.Vec3.init(2, 3, 4))
-    .mul(math.Mat4.rotation(math.Vec3.unit(1), std.math.pi / 4.0));
+    .mul(math.Mat4.rotation(std.math.pi / 4.0, math.Vec3.unit(1)));
 
 const world = model.transformPoint(v);
 const direction = model.transformDirection(math.Vec3.unit(0)); // translation-free
 
 // Column-major by default; the storage order is part of the matrix type.
-const ColMat4 = math.linalg.SquareMatTypeWithOptions(4, f32, .{});
-const RowMat4 = math.linalg.SquareMatTypeWithOptions(4, f32, .{ .storage_order = .row_major });
+const ColMat4 = math.linalg.MatTypeWithOptions(4, f32, .{});
+const RowMat4 = math.linalg.MatTypeWithOptions(4, f32, .{ .storage_order = .row_major });
 const row_major: RowMat4 = model.toStorageOrder(.row_major);
 ```
 

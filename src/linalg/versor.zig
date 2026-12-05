@@ -2,9 +2,9 @@ const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
 const VecType = @import("vec.zig").VecType;
-const SquareMatType = @import("mat.zig").SquareMatType;
-const Rotor2Type = @import("rotor.zig").Rotor2Type;
-const Rotor3Type = @import("rotor.zig").Rotor3Type;
+const MatType = @import("mat.zig").MatType;
+const Rot2Type = @import("rotor.zig").Rot2Type;
+const Rot3Type = @import("rotor.zig").Rot3Type;
 
 /// 2D versor (Pin(2) group element).
 ///
@@ -18,7 +18,7 @@ const Rotor3Type = @import("rotor.zig").Rotor3Type;
 ///
 /// Convention: the sandwich product is `α(Ṽ) · v · V` where α is the grade
 /// automorphism and Ṽ is the reverse. `mul(a, b)` applies b first, then a,
-/// matching `Rotor2Type.mul`. Internally this computes the Clifford product
+/// matching `Rot2Type.mul`. Internally this computes the Clifford product
 /// with arguments swapped (`b · a`) because the vector sandwich has the
 /// opposite composition order from the bivector sandwich used by Rot2.
 ///
@@ -27,9 +27,9 @@ const Rotor3Type = @import("rotor.zig").Rotor3Type;
 pub fn Versor2Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
-    const Mat2S = SquareMatType(2, Scalar);
-    const Mat3S = SquareMatType(3, Scalar);
-    const Rot2S = Rotor2Type(Scalar);
+    const Mat2S = MatType(2, Scalar);
+    const Mat3S = MatType(3, Scalar);
+    const Rot2S = Rot2Type(Scalar);
 
     return struct {
         const Self = @This();
@@ -52,7 +52,7 @@ pub fn Versor2Type(comptime Scalar: type) type {
 
         /// Create an even versor from a Rot2 rotor. No sign change needed in 2D.
         pub inline fn fromRotor(rot: Rot2S) Self {
-            return .{ .c = .{ rot.a, rot.b }, .parity = .even };
+            return .{ .c = .{ rot.a, rot.b12 }, .parity = .even };
         }
 
         /// Create an even versor from a rotation angle (radians, CCW positive).
@@ -188,7 +188,7 @@ pub fn Versor2Type(comptime Scalar: type) type {
         /// Convert to Rot2 if even. Returns null if odd (reflection).
         pub inline fn toRotor(self: Self) ?Rot2S {
             return switch (self.parity) {
-                .even => .{ .a = self.c[0], .b = self.c[1] },
+                .even => .{ .a = self.c[0], .b12 = self.c[1] },
                 .odd => null,
             };
         }
@@ -293,7 +293,7 @@ pub fn Versor2Type(comptime Scalar: type) type {
 ///
 /// Convention: the sandwich product is `α(Ṽ) · v · V` where α is the grade
 /// automorphism and Ṽ is the reverse. `mul(a, b)` applies b first, then a,
-/// matching `Rotor3Type.mul`. Internally this computes the Clifford product
+/// matching `Rot3Type.mul`. Internally this computes the Clifford product
 /// with arguments swapped (`b · a`) because the vector sandwich has the
 /// opposite composition order from the bivector sandwich used by Rot3.
 ///
@@ -305,9 +305,9 @@ pub fn Versor2Type(comptime Scalar: type) type {
 pub fn Versor3Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
-    const Mat3S = SquareMatType(3, Scalar);
-    const Mat4S = SquareMatType(4, Scalar);
-    const Rot3S = Rotor3Type(Scalar);
+    const Mat3S = MatType(3, Scalar);
+    const Mat4S = MatType(4, Scalar);
+    const Rot3S = Rot3Type(Scalar);
 
     return struct {
         const Self = @This();
@@ -338,10 +338,6 @@ pub fn Versor3Type(comptime Scalar: type) type {
         /// The bivector is constructed via the Hodge dual of the axis:
         /// `B = az·e₁₂ − ay·e₁₃ + ax·e₂₃`
         pub inline fn fromAxisAngle(angle: Scalar, axis: Vec3S) Self {
-            return fromRotationAxisAngle(axis, angle);
-        }
-
-        pub inline fn fromRotationAxisAngle(axis: Vec3S, angle: Scalar) Self {
             const half = angle * @as(Scalar, 0.5);
             const s = @sin(half);
             return .{
@@ -668,8 +664,8 @@ pub fn Versor3Type(comptime Scalar: type) type {
 
 const Vec2 = VecType(2, f32);
 const Vec3 = VecType(3, f32);
-const Rot2 = Rotor2Type(f32);
-const Rot3 = Rotor3Type(f32);
+const Rot2 = Rot2Type(f32);
+const Rot3 = Rot3Type(f32);
 const Versor2 = Versor2Type(f32);
 const Versor3 = Versor3Type(f32);
 const eps_normal: f32 = @sqrt(math.floatEps(f32));
@@ -737,7 +733,7 @@ test "Versor2: roundtrip toRotor/fromRotor" {
     const versor = Versor2.fromRotor(rot);
     const back = versor.toRotor().?;
     try std.testing.expect(@abs(rot.a - back.a) <= eps_normal);
-    try std.testing.expect(@abs(rot.b - back.b) <= eps_normal);
+    try std.testing.expect(@abs(rot.b12 - back.b12) <= eps_normal);
 }
 
 test "Versor2: toMat2 rotation" {

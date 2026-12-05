@@ -110,20 +110,20 @@ pub const Dir4 = enum(u2) {
     ///   - `cw`       — 90° clockwise (other is to your right)
     ///   - `opposite` — 180°, facing away from each other
     ///   - `ccw`      — 90° counter-clockwise (other is to your left)
-    pub const Rel = enum(u2) {
+    pub const Relative = enum(u2) {
         same = 0,
         cw = 1,
         opposite = 2,
         ccw = 3,
 
         /// Reverse the relative direction (cw ↔ ccw, same/opposite unchanged).
-        pub fn invert(self: Rel) Rel {
+        pub fn invert(self: Relative) Relative {
             return @fromBackingInt(@as(u2, 0) -% @backingInt(self));
         }
     };
 
     /// Compute the relative facing from `self` to `other`.
-    pub fn rel(self: Dir4, other: Dir4) Rel {
+    pub fn rel(self: Dir4, other: Dir4) Relative {
         return @fromBackingInt(@backingInt(other) -% @backingInt(self));
     }
 
@@ -204,7 +204,7 @@ pub const Dir8 = enum(u3) {
     ///   - `ccw_135`   — 135° counter-clockwise
     ///   - `ccw_90`    — 90° counter-clockwise
     ///   - `ccw_45`    — 45° counter-clockwise
-    pub const Rel = enum(u3) {
+    pub const Relative = enum(u3) {
         same = 0,
         cw_45 = 1,
         cw_90 = 2,
@@ -215,25 +215,25 @@ pub const Dir8 = enum(u3) {
         ccw_45 = 7,
 
         /// Reverse the relative direction.
-        pub fn invert(self: Rel) Rel {
+        pub fn invert(self: Relative) Relative {
             return @fromBackingInt(@as(u3, 0) -% @backingInt(self));
         }
 
         /// True if the relative turn is strictly clockwise (excludes same/opposite).
-        pub fn isCw(self: Rel) bool {
+        pub fn isCw(self: Relative) bool {
             const v = @backingInt(self);
             return v >= 1 and v <= 3;
         }
 
         /// True if the relative turn is strictly counter-clockwise (excludes same/opposite).
-        pub fn isCcw(self: Rel) bool {
+        pub fn isCcw(self: Relative) bool {
             const v = @backingInt(self);
             return v >= 5 and v <= 7;
         }
     };
 
     /// Compute the relative facing from `self` to `other`.
-    pub fn rel(self: Dir8, other: Dir8) Rel {
+    pub fn rel(self: Dir8, other: Dir8) Relative {
         return @fromBackingInt(@backingInt(other) -% @backingInt(self));
     }
 
@@ -544,7 +544,7 @@ pub const Ori24 = enum(u5) {
     /// The identity orientation (no rotation).
     pub const identity: Ori24 = .north_0;
 
-    /// All 24 orientations in ascending `rawVal` order.
+    /// All 24 orientations in ascending `toRaw` order.
     pub const all: [24]Ori24 = blk: {
         var a: [24]Ori24 = undefined;
         for (0..24) |i| a[i] = @fromBackingInt(@intCast(i));
@@ -575,7 +575,7 @@ pub const Ori24 = enum(u5) {
     ///
     /// `a.mul(b).apply(v) == a.apply(b.apply(v))`.
     pub fn mul(self: Ori24, other: Ori24) Ori24 {
-        return @fromBackingInt(mul_lut[@backingInt(self)][other.rawVal()]);
+        return @fromBackingInt(mul_lut[@backingInt(self)][other.toRaw()]);
     }
 
     /// The inverse orientation.
@@ -616,7 +616,7 @@ pub const Ori24 = enum(u5) {
     }
 
     /// Returns the raw backing integer (0–23).
-    pub fn rawVal(self: Ori24) u5 {
+    pub fn toRaw(self: Ori24) u5 {
         return @backingInt(self);
     }
 
@@ -981,37 +981,37 @@ test "Dir26 toDir6 returns null for edges and vertices" {
 }
 
 test "Dir4 rel: specific cases" {
-    try testing.expectEqual(Dir4.Rel.same, Dir4.north.rel(.north));
-    try testing.expectEqual(Dir4.Rel.cw, Dir4.north.rel(.east));
-    try testing.expectEqual(Dir4.Rel.opposite, Dir4.north.rel(.south));
-    try testing.expectEqual(Dir4.Rel.ccw, Dir4.north.rel(.west));
-    try testing.expectEqual(Dir4.Rel.ccw, Dir4.east.rel(.north));
+    try testing.expectEqual(Dir4.Relative.same, Dir4.north.rel(.north));
+    try testing.expectEqual(Dir4.Relative.cw, Dir4.north.rel(.east));
+    try testing.expectEqual(Dir4.Relative.opposite, Dir4.north.rel(.south));
+    try testing.expectEqual(Dir4.Relative.ccw, Dir4.north.rel(.west));
+    try testing.expectEqual(Dir4.Relative.ccw, Dir4.east.rel(.north));
 }
 
 test "Dir4 rel: self is always same" {
     for (Dir4.all) |d| {
-        try testing.expectEqual(Dir4.Rel.same, d.rel(d));
+        try testing.expectEqual(Dir4.Relative.same, d.rel(d));
     }
 }
 
 test "Dir4 rel: opposite is always opposite" {
     for (Dir4.all) |d| {
-        try testing.expectEqual(Dir4.Rel.opposite, d.rel(d.opposite()));
+        try testing.expectEqual(Dir4.Relative.opposite, d.rel(d.opposite()));
     }
 }
 
 test "Dir4 rel: cw/ccw consistent with rotation methods" {
     for (Dir4.all) |d| {
-        try testing.expectEqual(Dir4.Rel.cw, d.rel(d.cw()));
-        try testing.expectEqual(Dir4.Rel.ccw, d.rel(d.ccw()));
+        try testing.expectEqual(Dir4.Relative.cw, d.rel(d.cw()));
+        try testing.expectEqual(Dir4.Relative.ccw, d.rel(d.ccw()));
     }
 }
 
-test "Dir4 Rel.invert" {
-    try testing.expectEqual(Dir4.Rel.same, Dir4.Rel.same.invert());
-    try testing.expectEqual(Dir4.Rel.opposite, Dir4.Rel.opposite.invert());
-    try testing.expectEqual(Dir4.Rel.ccw, Dir4.Rel.cw.invert());
-    try testing.expectEqual(Dir4.Rel.cw, Dir4.Rel.ccw.invert());
+test "Dir4 Relative.invert" {
+    try testing.expectEqual(Dir4.Relative.same, Dir4.Relative.same.invert());
+    try testing.expectEqual(Dir4.Relative.opposite, Dir4.Relative.opposite.invert());
+    try testing.expectEqual(Dir4.Relative.ccw, Dir4.Relative.cw.invert());
+    try testing.expectEqual(Dir4.Relative.cw, Dir4.Relative.ccw.invert());
 }
 
 test "Dir4 rel: a.rel(b).invert() == b.rel(a)" {
@@ -1023,40 +1023,40 @@ test "Dir4 rel: a.rel(b).invert() == b.rel(a)" {
 }
 
 test "Dir8 rel: specific cases" {
-    try testing.expectEqual(Dir8.Rel.same, Dir8.north.rel(.north));
-    try testing.expectEqual(Dir8.Rel.cw_45, Dir8.north.rel(.north_east));
-    try testing.expectEqual(Dir8.Rel.cw_90, Dir8.north.rel(.east));
-    try testing.expectEqual(Dir8.Rel.opposite, Dir8.north.rel(.south));
-    try testing.expectEqual(Dir8.Rel.ccw_45, Dir8.north.rel(.north_west));
+    try testing.expectEqual(Dir8.Relative.same, Dir8.north.rel(.north));
+    try testing.expectEqual(Dir8.Relative.cw_45, Dir8.north.rel(.north_east));
+    try testing.expectEqual(Dir8.Relative.cw_90, Dir8.north.rel(.east));
+    try testing.expectEqual(Dir8.Relative.opposite, Dir8.north.rel(.south));
+    try testing.expectEqual(Dir8.Relative.ccw_45, Dir8.north.rel(.north_west));
 }
 
 test "Dir8 rel: self is always same" {
     for (Dir8.all) |d| {
-        try testing.expectEqual(Dir8.Rel.same, d.rel(d));
+        try testing.expectEqual(Dir8.Relative.same, d.rel(d));
     }
 }
 
 test "Dir8 rel: cw/ccw consistent with rotation methods" {
     for (Dir8.all) |d| {
-        try testing.expectEqual(Dir8.Rel.cw_45, d.rel(d.cw()));
-        try testing.expectEqual(Dir8.Rel.ccw_45, d.rel(d.ccw()));
+        try testing.expectEqual(Dir8.Relative.cw_45, d.rel(d.cw()));
+        try testing.expectEqual(Dir8.Relative.ccw_45, d.rel(d.ccw()));
     }
 }
 
-test "Dir8 Rel.isCw/isCcw" {
-    try testing.expect(Dir8.Rel.cw_45.isCw());
-    try testing.expect(Dir8.Rel.cw_90.isCw());
-    try testing.expect(Dir8.Rel.cw_135.isCw());
-    try testing.expect(!Dir8.Rel.same.isCw());
-    try testing.expect(!Dir8.Rel.opposite.isCw());
-    try testing.expect(!Dir8.Rel.ccw_90.isCw());
+test "Dir8 Relative.isCw/isCcw" {
+    try testing.expect(Dir8.Relative.cw_45.isCw());
+    try testing.expect(Dir8.Relative.cw_90.isCw());
+    try testing.expect(Dir8.Relative.cw_135.isCw());
+    try testing.expect(!Dir8.Relative.same.isCw());
+    try testing.expect(!Dir8.Relative.opposite.isCw());
+    try testing.expect(!Dir8.Relative.ccw_90.isCw());
 
-    try testing.expect(Dir8.Rel.ccw_45.isCcw());
-    try testing.expect(Dir8.Rel.ccw_90.isCcw());
-    try testing.expect(Dir8.Rel.ccw_135.isCcw());
-    try testing.expect(!Dir8.Rel.same.isCcw());
-    try testing.expect(!Dir8.Rel.opposite.isCcw());
-    try testing.expect(!Dir8.Rel.cw_90.isCcw());
+    try testing.expect(Dir8.Relative.ccw_45.isCcw());
+    try testing.expect(Dir8.Relative.ccw_90.isCcw());
+    try testing.expect(Dir8.Relative.ccw_135.isCcw());
+    try testing.expect(!Dir8.Relative.same.isCcw());
+    try testing.expect(!Dir8.Relative.opposite.isCcw());
+    try testing.expect(!Dir8.Relative.cw_90.isCcw());
 }
 
 test "Dir8 rel: a.rel(b).invert() == b.rel(a)" {
@@ -1160,24 +1160,24 @@ test "Ori24 identity" {
 test "Ori24 identity mul" {
     const id = Ori24.identity;
     for (Ori24.all) |o| {
-        try testing.expectEqual(o.rawVal(), id.mul(o).rawVal());
-        try testing.expectEqual(o.rawVal(), o.mul(id).rawVal());
+        try testing.expectEqual(o.toRaw(), id.mul(o).toRaw());
+        try testing.expectEqual(o.toRaw(), o.mul(id).toRaw());
     }
 }
 
 test "Ori24 inverse" {
     const id = Ori24.identity;
     for (Ori24.all) |o| {
-        try testing.expectEqual(id.rawVal(), o.mul(o.inverse()).rawVal());
-        try testing.expectEqual(id.rawVal(), o.inverse().mul(o).rawVal());
+        try testing.expectEqual(id.toRaw(), o.mul(o.inverse()).toRaw());
+        try testing.expectEqual(id.toRaw(), o.inverse().mul(o).toRaw());
     }
 }
 
 test "Ori24 all 24 are distinct" {
     var seen: [24]bool = @splat(false);
     for (Ori24.all) |o| {
-        try testing.expect(!seen[o.rawVal()]);
-        seen[o.rawVal()] = true;
+        try testing.expect(!seen[o.toRaw()]);
+        seen[o.toRaw()] = true;
     }
 }
 
@@ -1217,7 +1217,7 @@ test "Ori24 mul associativity" {
             const b = @as(Ori24, @fromBackingInt(bi));
             for (samples) |ci| {
                 const c = @as(Ori24, @fromBackingInt(ci));
-                try testing.expectEqual(a.mul(b).mul(c).rawVal(), a.mul(b.mul(c)).rawVal());
+                try testing.expectEqual(a.mul(b).mul(c).toRaw(), a.mul(b.mul(c)).toRaw());
             }
         }
     }
@@ -1234,7 +1234,7 @@ test "Ori24 fromFacing" {
 test "Ori24 fromAxes round-trip" {
     for (Ori24.all) |o| {
         const rebuilt = Ori24.fromAxes(o.facing(), o.up()).?;
-        try testing.expectEqual(o.rawVal(), rebuilt.rawVal());
+        try testing.expectEqual(o.toRaw(), rebuilt.toRaw());
     }
 }
 

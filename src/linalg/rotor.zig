@@ -2,16 +2,16 @@ const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
 const VecType = @import("vec.zig").VecType;
-const SquareMatType = @import("mat.zig").SquareMatType;
+const MatType = @import("mat.zig").MatType;
 
 /// 2D rotor (geometric algebra equivalent of a complex unit phasor).
 /// Represents a rotation as `cos(angle/2) + sin(angle/2) * e12`.
 /// Positive angle = counter-clockwise.
-pub fn Rotor2Type(comptime Scalar: type) type {
+pub fn Rot2Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec2S = VecType(2, Scalar);
-    const Mat2S = SquareMatType(2, Scalar);
-    const Mat3S = SquareMatType(3, Scalar);
+    const Mat2S = MatType(2, Scalar);
+    const Mat3S = MatType(3, Scalar);
 
     return struct {
         const Self = @This();
@@ -19,15 +19,15 @@ pub fn Rotor2Type(comptime Scalar: type) type {
         /// Scalar part (cos(angle/2))
         a: Scalar,
         /// Bivector e12 coefficient (sin(angle/2))
-        b: Scalar,
+        b12: Scalar,
 
         /// The identity rotor (no rotation).
-        pub const identity = Self{ .a = 1, .b = 0 };
+        pub const identity = Self{ .a = 1, .b12 = 0 };
 
         /// Create a rotor from an angle (radians). Positive = counter-clockwise.
         pub inline fn fromAngle(theta: Scalar) Self {
             const half = theta * @as(Scalar, 0.5);
-            return .{ .a = @cos(half), .b = @sin(half) };
+            return .{ .a = @cos(half), .b12 = @sin(half) };
         }
 
         /// Create a rotor that rotates unit vector `from` to unit vector `to`.
@@ -35,29 +35,29 @@ pub fn Rotor2Type(comptime Scalar: type) type {
             // R = normalize(1 + from·to + from∧to)
             const d = from.dot(to);
             const w = from.v[0] * to.v[1] - from.v[1] * to.v[0]; // 2D wedge product
-            const r = Self{ .a = 1 + d, .b = w };
-            const len_sq = r.a * r.a + r.b * r.b;
+            const r = Self{ .a = 1 + d, .b12 = w };
+            const len_sq = r.a * r.a + r.b12 * r.b12;
             if (len_sq < 1e-12) {
                 // from ≈ -to: 180° rotation
-                return .{ .a = 0, .b = 1 };
+                return .{ .a = 0, .b12 = 1 };
             }
             const inv_len = 1.0 / @sqrt(len_sq);
-            return .{ .a = r.a * inv_len, .b = r.b * inv_len };
+            return .{ .a = r.a * inv_len, .b12 = r.b12 * inv_len };
         }
 
         /// Compose two rotations. `a.mul(b)` applies `b` first, then `a`.
         pub inline fn mul(p: Self, q: Self) Self {
             return .{
-                .a = p.a * q.a - p.b * q.b,
-                .b = p.a * q.b + p.b * q.a,
+                .a = p.a * q.a - p.b12 * q.b12,
+                .b12 = p.a * q.b12 + p.b12 * q.a,
             };
         }
 
         /// Rotate a 2D vector by this rotor.
         pub inline fn rotate(self: Self, v: Vec2S) Vec2S {
             const a2 = self.a * self.a;
-            const b2 = self.b * self.b;
-            const ab2 = 2 * self.a * self.b;
+            const b2 = self.b12 * self.b12;
+            const ab2 = 2 * self.a * self.b12;
             return .{ .v = .{
                 (a2 - b2) * v.v[0] - ab2 * v.v[1],
                 ab2 * v.v[0] + (a2 - b2) * v.v[1],
@@ -66,25 +66,25 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 
         /// Reverse (conjugate) — the inverse rotation for a unit rotor.
         pub inline fn reverse(self: Self) Self {
-            return .{ .a = self.a, .b = -self.b };
+            return .{ .a = self.a, .b12 = -self.b12 };
         }
 
         /// Returns null for zero or non-finite coefficients.
         pub fn normalizeChecked(self: Self) ?Self {
-            const unit = VecType(2, Scalar).init(self.a, self.b).normalizeChecked() orelse return null;
-            return .{ .a = unit.v[0], .b = unit.v[1] };
+            const unit = VecType(2, Scalar).init(self.a, self.b12).normalizeChecked() orelse return null;
+            return .{ .a = unit.v[0], .b12 = unit.v[1] };
         }
 
         /// Normalize to unit length. Requires finite, nonzero coefficients.
         pub inline fn normalize(self: Self) Self {
-            const inv_len = 1.0 / @sqrt(self.a * self.a + self.b * self.b);
-            return .{ .a = self.a * inv_len, .b = self.b * inv_len };
+            const inv_len = 1.0 / @sqrt(self.a * self.a + self.b12 * self.b12);
+            return .{ .a = self.a * inv_len, .b12 = self.b12 * inv_len };
         }
 
         /// Convert to a 2×2 rotation matrix.
         pub inline fn toMat2(self: Self) Mat2S {
-            const c = self.a * self.a - self.b * self.b;
-            const s = 2 * self.a * self.b;
+            const c = self.a * self.a - self.b12 * self.b12;
+            const s = 2 * self.a * self.b12;
             return .{ .m = .{
                 .{ c, s },
                 .{ -s, c },
@@ -93,8 +93,8 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 
         /// Convert to a 3×3 homogeneous rotation matrix.
         pub inline fn toMat3(self: Self) Mat3S {
-            const c = self.a * self.a - self.b * self.b;
-            const s = 2 * self.a * self.b;
+            const c = self.a * self.a - self.b12 * self.b12;
+            const s = 2 * self.a * self.b12;
             return .{ .m = .{
                 .{ c, s, 0 },
                 .{ -s, c, 0 },
@@ -105,29 +105,29 @@ pub fn Rotor2Type(comptime Scalar: type) type {
         /// Extract the rotation angle in radians.
         pub inline fn angle(self: Self) Scalar {
             if (Scalar != f32 and Scalar != f64) @compileError("rotor angle requires f32 or f64");
-            return 2 * math.atan2(self.b, self.a);
+            return 2 * math.atan2(self.b12, self.a);
         }
 
         /// Normalized linear interpolation.
         pub inline fn nlerp(from: Self, to: Self, t: Scalar) Self {
             // Ensure shortest path
             var to_adj = to;
-            if (from.a * to.a + from.b * to.b < 0) {
-                to_adj = .{ .a = -to.a, .b = -to.b };
+            if (from.a * to.a + from.b12 * to.b12 < 0) {
+                to_adj = .{ .a = -to.a, .b12 = -to.b12 };
             }
             return (Self{
                 .a = from.a + (to_adj.a - from.a) * t,
-                .b = from.b + (to_adj.b - from.b) * t,
+                .b12 = from.b12 + (to_adj.b12 - from.b12) * t,
             }).normalize();
         }
 
         /// Spherical linear interpolation.
         pub inline fn slerp(from: Self, to: Self, t: Scalar) Self {
-            var d = from.a * to.a + from.b * to.b;
+            var d = from.a * to.a + from.b12 * to.b12;
             var to_adj = to;
             if (d < 0) {
                 d = -d;
-                to_adj = .{ .a = -to.a, .b = -to.b };
+                to_adj = .{ .a = -to.a, .b12 = -to.b12 };
             }
             // Fall back to nlerp when rotors are nearly parallel: acos precision degrades near d=1,
             // and nlerp error is within float epsilon below sqrt(eps) radians (~0.06° for f32).
@@ -141,7 +141,7 @@ pub fn Rotor2Type(comptime Scalar: type) type {
             const s1 = @sin(t * theta) / sin_theta;
             return (Self{
                 .a = from.a * s0 + to_adj.a * s1,
-                .b = from.b * s0 + to_adj.b * s1,
+                .b12 = from.b12 * s0 + to_adj.b12 * s1,
             });
         }
     };
@@ -150,11 +150,11 @@ pub fn Rotor2Type(comptime Scalar: type) type {
 /// 3D rotor (geometric algebra equivalent of a unit quaternion).
 /// Represents a rotation as `cos(angle/2) + sin(angle/2) * B` where B is a unit bivector.
 /// Components map to quaternion as: `w=a, i=b12, j=b02, k=b01`.
-pub fn Rotor3Type(comptime Scalar: type) type {
+pub fn Rot3Type(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
-    const Mat3S = SquareMatType(3, Scalar);
-    const Mat4S = SquareMatType(4, Scalar);
+    const Mat3S = MatType(3, Scalar);
+    const Mat4S = MatType(4, Scalar);
 
     return struct {
         const Self = @This();
@@ -175,10 +175,6 @@ pub fn Rotor3Type(comptime Scalar: type) type {
         /// The axis is the Hodge dual of the rotation plane:
         ///   x-axis → yz-plane, y-axis → xz-plane, z-axis → xy-plane.
         pub inline fn fromAxisAngle(angle: Scalar, axis: Vec3S) Self {
-            return fromRotationAxisAngle(axis, angle);
-        }
-
-        pub inline fn fromRotationAxisAngle(axis: Vec3S, angle: Scalar) Self {
             const half = angle * @as(Scalar, 0.5);
             const s = @sin(half);
             return .{
@@ -390,8 +386,8 @@ pub fn Rotor3Type(comptime Scalar: type) type {
 const Vec2 = VecType(2, f32);
 const Vec3 = VecType(3, f32);
 const Vec4 = VecType(4, f32);
-const Rot2 = Rotor2Type(f32);
-const Rot3 = Rotor3Type(f32);
+const Rot2 = Rot2Type(f32);
+const Rot3 = Rot3Type(f32);
 const eps_normal: f32 = @sqrt(math.floatEps(f32));
 
 test "Rotor2: fromAngle + rotate" {
@@ -472,10 +468,10 @@ test "Rotor2: slerp endpoints" {
     const r1 = Rot2.fromAngle(pi / 2.0);
 
     const s0 = Rot2.slerp(r0, r1, 0);
-    if (!(@abs(s0.a - r0.a) <= eps_normal and @abs(s0.b - r0.b) <= eps_normal)) return error.TestUnexpectedResult;
+    if (!(@abs(s0.a - r0.a) <= eps_normal and @abs(s0.b12 - r0.b12) <= eps_normal)) return error.TestUnexpectedResult;
 
     const s1 = Rot2.slerp(r0, r1, 1);
-    if (!(@abs(s1.a - r1.a) <= eps_normal and @abs(s1.b - r1.b) <= eps_normal)) return error.TestUnexpectedResult;
+    if (!(@abs(s1.a - r1.a) <= eps_normal and @abs(s1.b12 - r1.b12) <= eps_normal)) return error.TestUnexpectedResult;
 
     // Midpoint should be 45°
     const smid = Rot2.slerp(r0, r1, 0.5);
@@ -599,5 +595,5 @@ test "Rotor3: fromEuler basic" {
 }
 
 test "checked rotor normalization rejects zero" {
-    try std.testing.expectEqual(null, (Rot2{ .a = 0, .b = 0 }).normalizeChecked());
+    try std.testing.expectEqual(null, (Rot2{ .a = 0, .b12 = 0 }).normalizeChecked());
 }

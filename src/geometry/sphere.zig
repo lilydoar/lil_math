@@ -3,7 +3,7 @@ const math = std.math;
 const linalg = @import("../linalg/root.zig");
 const RayType = @import("ray.zig").RayType;
 const hit_interval = @import("hit_interval.zig");
-const HitInterval = hit_interval.HitInterval;
+const HitIntervalType = hit_interval.HitIntervalType;
 const AabbType = @import("aabb.zig").AabbType;
 
 /// A sphere (or circle in 2D) defined by center point and radius.
@@ -45,7 +45,7 @@ pub fn SphereType(comptime n: comptime_int, comptime Scalar: type) type {
         }
 
         /// Returns the forward portion of the intersection, clipped to t >= 0.
-        pub fn intersectRay(self: Self, ray: RayType(n, Scalar)) ?HitInterval(Scalar) {
+        pub fn intersectRay(self: Self, ray: RayType(n, Scalar)) ?HitIntervalType(Scalar) {
             return hit_interval.clipForward(Scalar, self.intersectLine(ray) orelse return null);
         }
 
@@ -56,7 +56,7 @@ pub fn SphereType(comptime n: comptime_int, comptime Scalar: type) type {
         }
 
         /// Returns the signed entry and exit parameters of the entire line.
-        pub fn intersectLine(self: Self, line: RayType(n, Scalar)) ?HitInterval(Scalar) {
+        pub fn intersectLine(self: Self, line: RayType(n, Scalar)) ?HitIntervalType(Scalar) {
             const offset = line.origin.sub(self.center);
             const a = line.dir.dot(line.dir);
             if (a == 0 or !math.isFinite(a)) return null;
@@ -173,5 +173,5 @@ test "ray queries reject spheres behind the origin and preserve signed line para
     const shape = Sphere.init(Vec3.init(-4, 0, 0), 1);
     try std.testing.expectEqual(null, shape.intersectRay(ray));
     try std.testing.expectEqual(null, shape.intersectRay(Ray3.init(Vec3.zero, Vec3.zero)));
-    try std.testing.expectEqual(HitInterval(f32){ .entry = -2.5, .exit = -1.5 }, shape.intersectLine(ray).?);
+    try std.testing.expectEqual(HitIntervalType(f32){ .entry = -2.5, .exit = -1.5 }, shape.intersectLine(ray).?);
 }

@@ -190,7 +190,7 @@ pub const Blend = struct {
 
     /// Delegates to `R.slerp` with progress converted to its scalar type.
     /// For versors, both endpoints must have the same parity.
-    pub fn rotation(comptime R: type) *const fn (R, R, f32) R {
+    pub fn slerp(comptime R: type) *const fn (R, R, f32) R {
         return &struct {
             fn f(a: R, b: R, t: f32) R {
                 return R.slerp(a, b, @floatCast(t));
@@ -222,21 +222,21 @@ pub const InterpVec3d = VecInterpolator(3, f64);
 pub const InterpVec4d = VecInterpolator(4, f64);
 
 // Rotation (f32)
-pub const InterpRot2 = InterpType(linalg.Rotor2Type(f32), f32, Blend.rotation(linalg.Rotor2Type(f32)));
-pub const InterpRot3 = InterpType(linalg.Rotor3Type(f32), f32, Blend.rotation(linalg.Rotor3Type(f32)));
+pub const InterpRot2 = InterpType(linalg.Rot2Type(f32), f32, Blend.slerp(linalg.Rot2Type(f32)));
+pub const InterpRot3 = InterpType(linalg.Rot3Type(f32), f32, Blend.slerp(linalg.Rot3Type(f32)));
 
 // Rotation (f64)
-pub const InterpRot2d = InterpType(linalg.Rotor2Type(f64), f64, Blend.rotation(linalg.Rotor2Type(f64)));
-pub const InterpRot3d = InterpType(linalg.Rotor3Type(f64), f64, Blend.rotation(linalg.Rotor3Type(f64)));
+pub const InterpRot2d = InterpType(linalg.Rot2Type(f64), f64, Blend.slerp(linalg.Rot2Type(f64)));
+pub const InterpRot3d = InterpType(linalg.Rot3Type(f64), f64, Blend.slerp(linalg.Rot3Type(f64)));
 
-// Versor (f32) — interpolation within same parity (rotation or reflection)
+// Versor (f32) — interpolation within same parity (slerp or reflection)
 fn VersorInterpolator(comptime V: type, comptime Time: type) type {
     const Check = struct {
         fn sameParity(a: V, b: V) bool {
             return a.parity == b.parity;
         }
     };
-    return Interpolator(V, Time, Blend.rotation(V), &Check.sameParity, false);
+    return Interpolator(V, Time, Blend.slerp(V), &Check.sameParity, false);
 }
 
 pub const InterpVersor2 = VersorInterpolator(linalg.Versor2Type(f32), f32);
@@ -488,7 +488,7 @@ test "InterpVec4: basic" {
 // -- Rotation tests --
 
 test "InterpRot3: init returns identity at any time" {
-    const Rot3 = linalg.Rotor3Type(f32);
+    const Rot3 = linalg.Rot3Type(f32);
     const v = InterpRot3.init(Rot3.identity);
     const r = v.get(100.0);
     try expectApproxEqAbs(@as(f32, 1.0), r.a, tolerance);
@@ -498,7 +498,7 @@ test "InterpRot3: init returns identity at any time" {
 }
 
 test "InterpRot3: endpoints are exact" {
-    const Rot3 = linalg.Rotor3Type(f32);
+    const Rot3 = linalg.Rot3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
     const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
@@ -520,8 +520,8 @@ test "InterpRot3: endpoints are exact" {
     try expectApproxEqAbs(r1.b12, at_end.b12, 1e-4);
 }
 
-test "InterpRot3: midpoint produces valid rotation" {
-    const Rot3 = linalg.Rotor3Type(f32);
+test "InterpRot3: midpoint produces valid slerp" {
+    const Rot3 = linalg.Rot3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
     const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
@@ -533,17 +533,17 @@ test "InterpRot3: midpoint produces valid rotation" {
 
     const mid = v.get(0.5);
 
-    // Must be unit length (valid rotation)
+    // Must be unit length (valid slerp)
     const len_sq = mid.a * mid.a + mid.b01 * mid.b01 + mid.b02 * mid.b02 + mid.b12 * mid.b12;
     try expectApproxEqAbs(@as(f32, 1.0), len_sq, 1e-4);
 
-    // Should be a 45° rotation (half of 90°)
+    // Should be a 45° slerp (half of 90°)
     // cos(45°/2) = cos(π/8) ≈ 0.9239
     try expectApproxEqAbs(@as(f32, @cos(math.pi / 8.0)), mid.a, 1e-4);
 }
 
 test "InterpRot3: rotated vector at midpoint" {
-    const Rot3 = linalg.Rotor3Type(f32);
+    const Rot3 = linalg.Rot3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
     const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
@@ -558,7 +558,7 @@ test "InterpRot3: rotated vector at midpoint" {
     const x_axis = Vec3.init(1, 0, 0);
     const rotated = mid.rotate(x_axis);
 
-    // 45° rotation of +X around Y → (cos45°, 0, -sin45°) ≈ (0.707, 0, -0.707)
+    // 45° slerp of +X around Y → (cos45°, 0, -sin45°) ≈ (0.707, 0, -0.707)
     const c45: f32 = @cos(math.pi / 4.0);
     try expectApproxEqAbs(c45, rotated.v[0], 1e-4);
     try expectApproxEqAbs(@as(f32, 0.0), rotated.v[1], 1e-4);
@@ -566,7 +566,7 @@ test "InterpRot3: rotated vector at midpoint" {
 }
 
 test "InterpRot3: retarget preserves continuity" {
-    const Rot3 = linalg.Rotor3Type(f32);
+    const Rot3 = linalg.Rot3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
     const y_axis = Vec3.init(0, 1, 0);
     const r0 = Rot3.identity;
@@ -577,14 +577,14 @@ test "InterpRot3: retarget preserves continuity" {
     try v.set(r1, 0.0);
     try v.setDuration(1.0);
 
-    // Sample at t=0.5 (45° rotation)
+    // Sample at t=0.5 (45° slerp)
     const before = v.get(0.5);
 
     // Retarget to 180° at t=0.5
     try v.set(r2, 0.5);
     try v.setDuration(1.0);
 
-    // Immediately after retarget: should be same rotation as before
+    // Immediately after retarget: should be same slerp as before
     const after = v.get(0.5);
     try expectApproxEqAbs(before.a, after.a, 1e-4);
     try expectApproxEqAbs(before.b01, after.b01, 1e-4);
@@ -600,7 +600,7 @@ test "InterpRot3: retarget preserves continuity" {
 }
 
 test "InterpRot3: isDone and progress" {
-    const Rot3 = linalg.Rotor3Type(f32);
+    const Rot3 = linalg.Rot3Type(f32);
     const Vec3 = linalg.VecType(3, f32);
     const y_axis = Vec3.init(0, 1, 0);
 
@@ -614,8 +614,8 @@ test "InterpRot3: isDone and progress" {
     try expectApproxEqAbs(@as(f32, 1.0), v.progress(3.0), tolerance);
 }
 
-test "InterpRot2: 90 degree rotation" {
-    const Rot2 = linalg.Rotor2Type(f32);
+test "InterpRot2: 90 degree slerp" {
+    const Rot2 = linalg.Rot2Type(f32);
     const r0 = Rot2.fromAngle(0);
     const r1 = Rot2.fromAngle(math.pi / 2.0);
 
@@ -626,7 +626,7 @@ test "InterpRot2: 90 degree rotation" {
     // At t=1, should match r1
     const at_end = v.get(1.0);
     try expectApproxEqAbs(r1.a, at_end.a, 1e-4);
-    try expectApproxEqAbs(r1.b, at_end.b, 1e-4);
+    try expectApproxEqAbs(r1.b12, at_end.b12, 1e-4);
 }
 
 // -- Easing tests --

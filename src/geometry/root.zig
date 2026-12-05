@@ -7,7 +7,7 @@
 //! Solid `intersectRay` queries return the interval on the forward ray.
 //! Use `intersectLine` for signed entry and exit parameters.
 
-pub const HitInterval = @import("hit_interval.zig").HitInterval;
+pub const HitIntervalType = @import("hit_interval.zig").HitIntervalType;
 pub const RayType = @import("ray.zig").RayType;
 pub const SegmentType = @import("segment.zig").SegmentType;
 pub const AabbType = @import("aabb.zig").AabbType;
@@ -29,9 +29,9 @@ pub const Aabb2d = AabbType(2, f64);
 pub const Aabb3d = AabbType(3, f64);
 
 pub const Circle = SphereType(2, f32);
+pub const Circle2d = SphereType(2, f64);
 pub const Sphere = SphereType(3, f32);
-pub const Circled = SphereType(2, f64);
-pub const Sphered = SphereType(3, f64);
+pub const Sphere3d = SphereType(3, f64);
 
 test {
     _ = @import("ray.zig");

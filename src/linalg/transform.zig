@@ -2,16 +2,16 @@ const std = @import("std");
 const math = std.math;
 const requireFloat = @import("scalar.zig").requireFloat;
 const VecType = @import("vec.zig").VecType;
-const SquareMatType = @import("mat.zig").SquareMatType;
-const Rotor3Type = @import("rotor.zig").Rotor3Type;
+const MatType = @import("mat.zig").MatType;
+const Rot3Type = @import("rotor.zig").Rot3Type;
 
 /// Spatial transform combining translation, rotation, and non-uniform scale.
 /// Composes to Mat4 in TRS order: scale first, then rotation, then translation.
 pub fn TransformType(comptime Scalar: type) type {
     requireFloat(Scalar);
     const Vec3S = VecType(3, Scalar);
-    const Mat4S = SquareMatType(4, Scalar);
-    const Rot3S = Rotor3Type(Scalar);
+    const Mat4S = MatType(4, Scalar);
+    const Rot3S = Rot3Type(Scalar);
 
     return struct {
         const Self = @This();
@@ -42,8 +42,8 @@ pub fn TransformType(comptime Scalar: type) type {
 
 const Vec3 = VecType(3, f32);
 const Vec4 = VecType(4, f32);
-const Mat4 = SquareMatType(4, f32);
-const Rot3 = Rotor3Type(f32);
+const Mat4 = MatType(4, f32);
+const Rot3 = Rot3Type(f32);
 const Transform = TransformType(f32);
 const eps_normal: f32 = @sqrt(math.floatEps(f32));
 

@@ -6,19 +6,19 @@ const VecType = @import("vec.zig").VecType;
 /// Whether the stored vectors contain columns or rows.
 pub const StorageOrder = enum { col_major, row_major };
 
-pub const MatConfig = struct {
+pub const MatOptions = struct {
     storage_order: StorageOrder = .col_major,
 };
 
 /// Generic N×N square matrix with column-major storage.
-pub fn SquareMatType(comptime n: comptime_int, comptime Scalar: type) type {
-    return SquareMatTypeWithOptions(n, Scalar, .{});
+pub fn MatType(comptime n: comptime_int, comptime Scalar: type) type {
+    return MatTypeWithOptions(n, Scalar, .{});
 }
 
 /// Generic N×N square matrix with configurable storage and column-vector algebra.
 /// Binary operations require matching storage orders. Use `toStorageOrder`
 /// to convert between layouts.
-pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type, comptime config: MatConfig) type {
+pub fn MatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type, comptime options: MatOptions) type {
     requireNumeric(Scalar);
     if (n <= 0) @compileError("dimension must be positive");
     const ColVec = @Vector(n, Scalar);
@@ -33,7 +33,7 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
         pub const Col = VecType(n, Scalar);
 
         /// Order of the stored major vectors.
-        pub const storage_order = config.storage_order;
+        pub const storage_order = options.storage_order;
 
         /// Major-vector storage. Use `get` and `set` to address elements by row and column.
         m: [n]ColVec,
@@ -79,7 +79,7 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
         }
 
         /// Changes storage order while preserving the mathematical matrix.
-        pub fn toStorageOrder(self: Self, comptime order: StorageOrder) SquareMatTypeWithOptions(n, Scalar, .{ .storage_order = order }) {
+        pub fn toStorageOrder(self: Self, comptime order: StorageOrder) MatTypeWithOptions(n, Scalar, .{ .storage_order = order }) {
             return .{ .m = if (order == storage_order) self.m else transposeVectors(self.m) };
         }
 
@@ -109,7 +109,7 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
         }
 
         /// Returns row `r` as a vector.
-        pub inline fn row(self: Self, r: usize) VecType(n, Scalar) {
+        pub inline fn row(self: Self, r: usize) Col {
             if (storage_order == .row_major) return .{ .v = self.m[r] };
             var components: [n]Scalar = undefined;
             inline for (0..n) |c| components[c] = self.get(r, c);
@@ -447,7 +447,7 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
                 }
             }.f,
             4 => struct {
-                fn f(axis: VecType(3, Scalar), angle: Scalar) Self {
+                fn f(angle: Scalar, axis: VecType(3, Scalar)) Self {
                     const c = @cos(angle);
                     const s = @sin(angle);
                     const t = 1.0 - c;
@@ -464,12 +464,6 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
             }.f,
             else => @compileError("rotation() is only defined for 2x2, 3x3, and 4x4 matrices"),
         };
-
-        /// Creates a homogeneous 3D rotation about a unit axis.
-        pub fn fromRotationAxisAngle(axis: VecType(3, Scalar), angle: Scalar) Self {
-            if (n != 4 or !is_float) @compileError("fromRotationAxisAngle requires a 4x4 float matrix");
-            return rotation(axis, angle);
-        }
 
         /// Translation matrix embedding a displacement vector.
         ///
@@ -628,7 +622,7 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
         /// with nonuniform scale or shear, use the inverse transpose of this submatrix.
         /// Only available for 3×3 float matrices. The input uses the same storage order.
         pub const fromMat4 = if (n == 3 and is_float) struct {
-            fn f(m4: SquareMatTypeWithOptions(4, Scalar, config)) Self {
+            fn f(m4: MatTypeWithOptions(4, Scalar, options)) Self {
                 const source = m4.toArray(.col_major);
                 return fromColumnVectors(.{
                     .{ source[0][0], source[0][1], source[0][2] },
@@ -643,10 +637,10 @@ pub fn SquareMatTypeWithOptions(comptime n: comptime_int, comptime Scalar: type,
 const Vec2 = VecType(2, f32);
 const Vec3 = VecType(3, f32);
 const Vec4 = VecType(4, f32);
-const Mat2 = SquareMatType(2, f32);
-const Mat3 = SquareMatType(3, f32);
-const Mat4 = SquareMatType(4, f32);
-const Rot3 = @import("rotor.zig").Rotor3Type(f32);
+const Mat2 = MatType(2, f32);
+const Mat3 = MatType(3, f32);
+const Mat4 = MatType(4, f32);
+const Rot3 = @import("rotor.zig").Rot3Type(f32);
 const eps_normal: f32 = @sqrt(math.floatEps(f32));
 
 test "Mat: identity" {
@@ -788,7 +782,7 @@ test "Mat4: det" {
 
     // Rotation matrices have det = 1
     const pi = math.pi;
-    const r = Mat4.rotation(Vec3.init(0, 1, 0), pi / 3.0);
+    const r = Mat4.rotation(pi / 3.0, Vec3.init(0, 1, 0));
     const eps: f32 = 1e-5;
     try std.testing.expect(@abs(r.det() - 1.0) < eps);
 }
@@ -823,7 +817,7 @@ test "Mat4: inverse" {
 
     // Rotation inverse
     const pi = math.pi;
-    const r = Mat4.rotation(Vec3.init(1, 1, 1).normalize(), pi / 3.0);
+    const r = Mat4.rotation(pi / 3.0, Vec3.init(1, 1, 1).normalize());
     const r_inv = r.inverse();
     if (!r.mul(r_inv).approxEqAbs(Mat4.identity, eps_normal)) return error.TestUnexpectedResult;
 
@@ -1050,7 +1044,7 @@ test "Mat4: rotation (axis-angle)" {
     const e3 = Vec3.init(0, 0, 1);
 
     // 90° around Z: (1,0,0) → (0,1,0)
-    const rz = Mat4.rotation(e3, pi / 2.0);
+    const rz = Mat4.rotation(pi / 2.0, e3);
     const v = Vec4.init(1, 0, 0, 1);
     const rzv = rz.mulVec(v);
     try std.testing.expect(@abs(rzv.v[0]) < eps);
@@ -1059,20 +1053,20 @@ test "Mat4: rotation (axis-angle)" {
     try std.testing.expect(@abs(rzv.v[3] - 1.0) < eps);
 
     // 90° around Y: (1,0,0) → (0,0,-1)
-    const ry = Mat4.rotation(e2, pi / 2.0);
+    const ry = Mat4.rotation(pi / 2.0, e2);
     const ryv = ry.mulVec(v);
     try std.testing.expect(@abs(ryv.v[0]) < eps);
     try std.testing.expect(@abs(ryv.v[2] - (-1.0)) < eps);
 
     // 90° around X: (0,1,0) → (0,0,1)
-    const rx = Mat4.rotation(e1, pi / 2.0);
+    const rx = Mat4.rotation(pi / 2.0, e1);
     const vy = Vec4.init(0, 1, 0, 1);
     const rxv = rx.mulVec(vy);
     try std.testing.expect(@abs(rxv.v[1]) < eps);
     try std.testing.expect(@abs(rxv.v[2] - 1.0) < eps);
 
     // Identity rotation (0 angle)
-    try std.testing.expect(Mat4.rotation(e3, 0).approxEqAbs(Mat4.identity, 0));
+    try std.testing.expect(Mat4.rotation(0, e3).approxEqAbs(Mat4.identity, 0));
 }
 
 test "Mat3: fromMat4" {
@@ -1091,7 +1085,7 @@ test "Mat3: fromMat4" {
     // Roundtrip: rotation Mat4 → Mat3 should match Rotor3.toMat3
     const pi = math.pi;
     const axis = Vec3.init(0, 1, 0);
-    const rot4 = Mat4.rotation(axis, pi / 3.0);
+    const rot4 = Mat4.rotation(pi / 3.0, axis);
     const rot3 = Mat3.fromMat4(rot4);
     const rotor = Rot3.fromAxisAngle(pi / 3.0, axis);
     if (!rot3.approxEqAbs(rotor.toMat3(), eps_normal)) return error.TestUnexpectedResult;
@@ -1103,7 +1097,7 @@ test "checked inverse rejects singular matrices" {
 }
 
 test "order changes physical storage without changing element access" {
-    const RowMat = SquareMatTypeWithOptions(3, f32, .{ .storage_order = .row_major });
+    const RowMat = MatTypeWithOptions(3, f32, .{ .storage_order = .row_major });
     const rows: [3][3]f32 = .{ .{ 1, 2, 3 }, .{ 4, 5, 6 }, .{ 7, 8, 9 } };
     const columns: [3][3]f32 = .{ .{ 1, 4, 7 }, .{ 2, 5, 8 }, .{ 3, 6, 9 } };
     const col_major = Mat3.fromRows(rows);
@@ -1130,8 +1124,8 @@ test "order changes physical storage without changing element access" {
 
 test "matrix algebra agrees across storage orders" {
     inline for (2..5) |n| {
-        const ColMat = SquareMatType(n, f32);
-        const RowMat = SquareMatTypeWithOptions(n, f32, .{ .storage_order = .row_major });
+        const ColMat = MatType(n, f32);
+        const RowMat = MatTypeWithOptions(n, f32, .{ .storage_order = .row_major });
         var a: ColMat = .identity;
         a.set(0, n - 1, 3);
         a.set(n - 1, n - 1, 2);
@@ -1152,8 +1146,8 @@ test "matrix algebra agrees across storage orders" {
 
 test "homogeneous helpers distinguish 2D and 3D points and directions" {
     inline for (.{ StorageOrder.col_major, .row_major }) |order| {
-        const M3 = SquareMatTypeWithOptions(3, f32, .{ .storage_order = order });
-        const M4 = SquareMatTypeWithOptions(4, f32, .{ .storage_order = order });
+        const M3 = MatTypeWithOptions(3, f32, .{ .storage_order = order });
+        const M4 = MatTypeWithOptions(4, f32, .{ .storage_order = order });
         const affine2 = M3.translation(Vec2.init(4, 5)).mul(M3.scaling(Vec2.init(2, 3)));
         const affine3 = M4.translation(Vec3.init(4, 5, 6)).mul(M4.scaling(Vec3.init(2, 3, 4)));
         try std.testing.expect(affine2.transformPoint(.one).eql(Vec2.init(6, 8)));
@@ -1168,8 +1162,8 @@ test "homogeneous helpers distinguish 2D and 3D points and directions" {
 
 test "checked projection rejects zero and non-finite homogeneous coordinates" {
     inline for (.{ StorageOrder.col_major, .row_major }) |order| {
-        const M3 = SquareMatTypeWithOptions(3, f32, .{ .storage_order = order });
-        const M4 = SquareMatTypeWithOptions(4, f32, .{ .storage_order = order });
+        const M3 = MatTypeWithOptions(3, f32, .{ .storage_order = order });
+        const M4 = MatTypeWithOptions(4, f32, .{ .storage_order = order });
         const projection = M4.perspective(math.pi / 2.0, 1, 0.25, 8);
         try std.testing.expectApproxEqAbs(@as(f32, 0), projection.projectPoint(Vec3.init(0, 0, -0.25)).?.v[2], 1e-6);
         try std.testing.expectApproxEqAbs(@as(f32, 1), projection.projectPoint(Vec3.init(0, 0, -8)).?.v[2], 1e-6);

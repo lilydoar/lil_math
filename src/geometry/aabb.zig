@@ -3,7 +3,7 @@ const math = std.math;
 const linalg = @import("../linalg/root.zig");
 const RayType = @import("ray.zig").RayType;
 const hit_interval = @import("hit_interval.zig");
-const HitInterval = hit_interval.HitInterval;
+const HitIntervalType = hit_interval.HitIntervalType;
 
 /// Axis-aligned bounding box in n-dimensional space.
 pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
@@ -99,7 +99,7 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
         // TODO: Move intersection queries to a collision module.
 
         /// Returns the forward portion of the intersection, clipped to t >= 0.
-        pub fn intersectRay(self: Self, ray: RayType(n, Scalar)) ?HitInterval(Scalar) {
+        pub fn intersectRay(self: Self, ray: RayType(n, Scalar)) ?HitIntervalType(Scalar) {
             return hit_interval.clipForward(Scalar, self.intersectLine(ray) orelse return null);
         }
 
@@ -110,7 +110,7 @@ pub fn AabbType(comptime n: comptime_int, comptime Scalar: type) type {
         }
 
         /// Returns the signed entry and exit parameters of the entire line.
-        pub fn intersectLine(self: Self, line: RayType(n, Scalar)) ?HitInterval(Scalar) {
+        pub fn intersectLine(self: Self, line: RayType(n, Scalar)) ?HitIntervalType(Scalar) {
             if (!is_float) @compileError("intersectLine requires a float scalar");
             var entry: Scalar = -math.inf(Scalar);
             var exit: Scalar = math.inf(Scalar);
@@ -229,5 +229,5 @@ test "ray queries reject aabbs behind the origin and preserve signed line parame
     const shape = Aabb3.init(Vec3.init(-5, -1, -1), Vec3.init(-3, 1, 1));
     try std.testing.expectEqual(null, shape.intersectRay(ray));
     try std.testing.expectEqual(null, shape.intersectRay(Ray3.init(Vec3.zero, Vec3.zero)));
-    try std.testing.expectEqual(HitInterval(f32){ .entry = -2.5, .exit = -1.5 }, shape.intersectLine(ray).?);
+    try std.testing.expectEqual(HitIntervalType(f32){ .entry = -2.5, .exit = -1.5 }, shape.intersectLine(ray).?);
 }
